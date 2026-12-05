@@ -27,11 +27,18 @@ pub fn radial_refined(
   let b = []
   for j in 0..<data.input_count() {
     a.push(p.x.map(fn(x) { x[j] }))
-    b.push(p.x0[j] * (if output { 1.0 } else { first.factor }))
+    // A binary64 radial optimum can round just outside the feasible face.
+    // Use a relative 1e-12 fixing tolerance (well below projection 1e-6),
+    // retaining the first-stage factor in the public result.
+    b.push(
+      p.x0[j] * (if output { 1.0 } else { first.factor }) * (1.0 + 1.0e-12),
+    )
   }
   for j in 0..<data.output_count() {
     a.push(p.y.map(fn(y) { -y[j] }))
-    b.push(-p.y0[j] * (if output { first.factor } else { 1.0 }))
+    b.push(
+      -p.y0[j] * (if output { first.factor } else { 1.0 }) * (1.0 - 1.0e-12),
+    )
   }
   returns_constraints(a, b, n, n, returns)
   let c = Array::make(n, 0.0)

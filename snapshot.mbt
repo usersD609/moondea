@@ -28,11 +28,47 @@ fn json_object(
 }
 
 ///|
+// Bound container depth before parsing without relying on the deprecated
+// core parser depth argument. Brackets inside JSON strings are not containers.
+fn json_depth_bounded(text : String, limit : Int32) -> Bool {
+  let mut depth = 0
+  let mut quoted = false
+  let mut escaped = false
+  for ch in text {
+    if quoted {
+      if escaped {
+        escaped = false
+      } else if ch == '\\' {
+        escaped = true
+      } else if ch == '"' {
+        quoted = false
+      }
+    } else if ch == '"' {
+      quoted = true
+    } else if ch == '[' || ch == '{' {
+      depth = depth + 1
+      if depth > limit {
+        return false
+      }
+    } else if ch == ']' || ch == '}' {
+      depth = depth - 1
+      if depth < 0 {
+        return false
+      }
+    }
+  }
+  depth == 0 && !quoted
+}
+
+///|
 fn parse_json_document(text : String) -> Result[Json, DeaError] {
   if text.length() == 0 || text.length() > 262144 {
     return Err(Invalid("JSON size must be 1..262144 code units"))
   }
-  Ok(@json.parse(text[:], max_nesting_depth=8, reject_duplicate_keys=true)) catch {
+  if !json_depth_bounded(text, 8) {
+    return Err(Invalid("invalid, duplicate-key or overnested JSON"))
+  }
+  Ok(@json.parse(text[:], reject_duplicate_keys=true)) catch {
     _ => Err(Invalid("invalid, duplicate-key or overnested JSON"))
   }
 }

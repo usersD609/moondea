@@ -130,7 +130,11 @@ fn csv_records(text : String) -> Result[Array[Array[String]], DeaError] {
 
 ///|
 fn numeric_cell(text : String) -> Result[Double, DeaError] {
-  let value = @json.parse(text.trim(), max_nesting_depth=1) catch {
+  let trimmed = text.trim()
+  if trimmed.length() == 0 || trimmed[0] == '[' || trimmed[0] == '{' {
+    return Err(Invalid("CSV numeric cell is not a number"))
+  }
+  let value = @json.parse(trimmed) catch {
     _ => return Err(Invalid("invalid decimal CSV number"))
   }
   match value {

@@ -23,3 +23,14 @@ test "JSON rejects duplicate keys unknown fields wrong types and future schema" 
   assert_true(read_json("null") is Err(_))
   assert_true(read_json("[[[[[[[[[0]]]]]]]]]") is Err(_))
 }
+
+///|
+test "JSON depth guard preserves eight levels and ignores escaped string brackets" {
+  assert_true(parse_json_document("[[[[[[[[0]]]]]]]]") is Ok(_))
+  assert_true(parse_json_document("[[[[[[[[[0]]]]]]]]]") is Err(_))
+  assert_true(parse_json_document("{\"name\":\"[[[[[[[[[[\\\"{{\"}") is Ok(_))
+  assert_true(parse_json_document("{\"name\":\"a\\\\\",\"x\":[]}") is Ok(_))
+  assert_true(parse_json_document("{\"x\":[],\"x\":0}") is Err(_))
+  assert_true(json_depth_bounded("[]]", 8) == false)
+  assert_true(numeric_cell("[[[[[[[[[[0]]]]]]]]]]") is Err(_))
+}

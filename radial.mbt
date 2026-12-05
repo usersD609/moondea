@@ -84,6 +84,9 @@ fn projection(
   iterations : Int32,
   output~ : Bool = false,
 ) -> Result[RadialResult, DeaError] {
+  if !finite(factor) || factor <= 0.0 {
+    return Err(Numerical("invalid radial factor"))
+  }
   let px = Array::make(data.input_count(), 0.0)
   let py = Array::make(data.output_count(), 0.0)
   for i in 0..<reference.size() {
@@ -101,14 +104,24 @@ fn projection(
   let sy = []
   let mut residual = 0.0
   for j in 0..<px.length() {
-    let slack = (if output { 1.0 } else { factor }) * data.xs[unit][j] - px[j]
+    let target = (if output { 1.0 } else { factor }) * data.xs[unit][j]
+    let slack = target - px[j]
+    if !finite(target) || !finite(px[j]) || !finite(slack) {
+      return Err(Numerical("nonfinite input projection"))
+    }
     sx.push(slack)
-    residual = residual.max((-slack).max(0.0) / data.xs[unit][j])
+    residual = residual.max((-slack).max(0.0) / target)
   }
   for j in 0..<py.length() {
-    let slack = py[j] - (if output { factor } else { 1.0 }) * data.ys[unit][j]
+    // Measure feasibility relative to the radial target, not the unexpanded
+    // observation: cancellation at a large phi must not magnify roundoff.
+    let target = (if output { factor } else { 1.0 }) * data.ys[unit][j]
+    let slack = py[j] - target
+    if !finite(target) || !finite(py[j]) || !finite(slack) {
+      return Err(Numerical("nonfinite output projection"))
+    }
     sy.push(slack)
-    residual = residual.max((-slack).max(0.0) / data.ys[unit][j])
+    residual = residual.max((-slack).max(0.0) / target)
   }
   if !finite(factor) || !finite(residual) || residual > 1.0e-6 {
     return Err(Numerical("peer projection failed residual validation"))

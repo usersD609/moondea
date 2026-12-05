@@ -7,8 +7,8 @@ priv struct LinearSolution {
 
 ///|
 priv struct Tableau {
-  rows : Array[Array[Double]]
-  rhs : Array[Double]
+  rows : Array[Array[Precise]]
+  rhs : Array[Precise]
   basis : Array[Int32]
   columns : Int32
   artificial_start : Int32
@@ -34,21 +34,21 @@ fn Tableau::new(
   let basis = []
   let mut art = n + m
   for i in 0..<m {
-    let row = Array::make(columns, 0.0)
+    let row = Array::make(columns, precise(0.0))
     let sign = if b[i] < 0.0 { -1.0 } else { 1.0 }
     for j in 0..<n {
-      row[j] = a[i][j] * sign
+      row[j] = precise(a[i][j] * sign)
     }
-    row[n + i] = sign
+    row[n + i] = precise(sign)
     if sign < 0.0 {
-      row[art] = 1.0
+      row[art] = precise(1.0)
       basis.push(art)
       art = art + 1
     } else {
       basis.push(n + i)
     }
     rows.push(row)
-    rhs.push(b[i] * sign)
+    rhs.push(precise(b[i] * sign))
   }
   { rows, rhs, basis, columns, artificial_start: n + m, iterations: 0, }
 }
@@ -60,34 +60,32 @@ fn Tableau::pivot(
   entering : Int32,
 ) -> Result[Unit, DeaError] {
   let pivot = self.rows[leaving][entering]
-  if !finite(pivot) || pivot.abs() < 1.0e-12 {
+  if pivot.sign() == 0 {
     return Err(Numerical("unstable pivot"))
   }
-  self.rhs[leaving] = self.rhs[leaving] / pivot
+  self.rhs[leaving] = self.rhs[leaving].div(pivot)
   for j in 0..<self.columns {
-    self.rows[leaving][j] = self.rows[leaving][j] / pivot
+    self.rows[leaving][j] = self.rows[leaving][j].div(pivot)
   }
   for i in 0..<self.rows.length() {
     if i == leaving {
       continue
     }
     let factor = self.rows[i][entering]
-    self.rhs[i] = self.rhs[i] - factor * self.rhs[leaving]
-    if self.rhs[i].abs() < 1.0e-12 {
-      self.rhs[i] = 0.0
-    }
+    self.rhs[i] = self.rhs[i].sub(factor.mul(self.rhs[leaving]))
+
     for j in 0..<self.columns {
-      self.rows[i][j] = self.rows[i][j] - factor * self.rows[leaving][j]
-      if !finite(self.rows[i][j]) {
+      self.rows[i][j] = self.rows[i][j].sub(factor.mul(self.rows[leaving][j]))
+      if !self.rows[i][j].valid() {
         return Err(Numerical("tableau overflow"))
       }
     }
-    self.rows[i][entering] = 0.0
-    if !finite(self.rhs[i]) || self.rhs[i] < -1.0e-7 {
+    self.rows[i][entering] = precise(0.0)
+    if self.rhs[i].sign() < 0 {
       return Err(Numerical("lost primal feasibility"))
     }
   }
-  self.rows[leaving][entering] = 1.0
+  self.rows[leaving][entering] = precise(1.0)
   self.basis[leaving] = entering
   self.iterations = self.iterations + 1
   Ok(())
@@ -104,14 +102,16 @@ fn Tableau::optimize(
     // Bland's first improving column and basis-index tie break avoid cycling.
     let mut entering = -1
     for j in 0..<allowed {
-      let mut reduced = costs[j]
+      let mut reduced = precise(costs[j])
       for i in 0..<self.rows.length() {
-        reduced = reduced - costs[self.basis[i]] * self.rows[i][j]
+        reduced = reduced.sub(
+          precise(costs[self.basis[i]]).mul(self.rows[i][j]),
+        )
       }
-      if !finite(reduced) {
+      if !reduced.valid() {
         return Err(Numerical("nonfinite reduced cost"))
       }
-      if reduced > 1.0e-9 {
+      if reduced.sign() > 0 {
         entering = j
         break
       }
@@ -123,17 +123,14 @@ fn Tableau::optimize(
       return Err(IterationLimit)
     }
     let mut leaving = -1
-    let mut ratio = 0.0
+    let mut ratio = precise(0.0)
     for i in 0..<self.rows.length() {
       let coefficient = self.rows[i][entering]
-      if coefficient > 1.0e-10 {
-        let candidate = self.rhs[i].max(0.0) / coefficient
+      if coefficient.sign() > 0 {
+        let candidate = self.rhs[i].div(coefficient)
         if leaving < 0 ||
-          candidate < ratio - 1.0e-10 ||
-          (
-            (candidate - ratio).abs() <= 1.0e-10 &&
-            self.basis[i] < self.basis[leaving]
-          ) {
+          candidate.compare(ratio) < 0 ||
+          (candidate.compare(ratio) == 0 && self.basis[i] < self.basis[leaving]) {
           leaving = i
           ratio = candidate
         }
@@ -199,23 +196,24 @@ fn solve_linear(
     Err(e) => return Err(e)
     Ok(_) => ()
   }
-  let mut artificial_mass = 0.0
+  let mut artificial_mass = precise(0.0)
   for i in 0..<t.rows.length() {
     if t.basis[i] >= t.artificial_start {
-      artificial_mass = artificial_mass + t.rhs[i]
+      artificial_mass = artificial_mass.add(t.rhs[i])
     }
   }
-  if artificial_mass > 1.0e-8 {
+  if artificial_mass.sign() > 0 {
     return Err(Infeasible)
   }
   // Remove artificial basic columns at zero without discarding genuine constraints.
   for i in 0..<t.rows.length() {
     if t.basis[i] >= t.artificial_start {
       let mut entering = -1
+      let mut largest = precise(0.0)
       for j in 0..<t.artificial_start {
-        if t.rows[i][j].abs() > 1.0e-9 {
+        if !t.basis.contains(j) && t.rows[i][j].abs().compare(largest) > 0 {
           entering = j
-          break
+          largest = t.rows[i][j].abs()
         }
       }
       if entering >= 0 {
@@ -239,23 +237,23 @@ fn solve_linear(
   }
   // Verify reduced costs after termination and absence of artificial basic mass.
   for j in 0..<t.artificial_start {
-    let mut reduced = costs[j]
+    let mut reduced = precise(costs[j])
     for i in 0..<t.rows.length() {
-      reduced = reduced - costs[t.basis[i]] * t.rows[i][j]
+      reduced = reduced.sub(precise(costs[t.basis[i]]).mul(t.rows[i][j]))
     }
-    if !finite(reduced) || reduced > 1.0e-7 {
+    if !reduced.valid() || reduced.sign() > 0 {
       return Err(Numerical("optimal tableau reduced-cost residual"))
     }
   }
   for i in 0..<t.rows.length() {
-    if t.basis[i] >= t.artificial_start && t.rhs[i].abs() > 1.0e-8 {
+    if t.basis[i] >= t.artificial_start && t.rhs[i].sign() != 0 {
       return Err(Numerical("nonzero artificial variable after optimization"))
     }
   }
   let values = Array::make(n, 0.0)
   for i in 0..<t.rows.length() {
     if t.basis[i] < n {
-      values[t.basis[i]] = t.rhs[i].max(0.0)
+      values[t.basis[i]] = t.rhs[i].value().max(0.0)
     }
   }
   let mut objective = 0.0
