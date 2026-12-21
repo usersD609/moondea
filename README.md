@@ -2,7 +2,13 @@
 
 MoonDEA 将可比较单位的投入、产出矩阵转为径向效率、参考同伴和改进目标，并支持跨期生产率与参考集敏感性分析。面向分支运营分析人员、嵌入效率分析的数据平台作者、跨期研究者。核心计算、格式校验和报告均由 MoonBit 实现，无 Python、网络服务或本机求解器运行时依赖。
 
-修复版本：`usersD609/moondea@0.1.3`。本版修复合法产出径向投影被误拒绝的问题，并加强退化约束和第二阶段数值稳定性；详见 CHANGELOG.md。MIT 许可证。结果是相对于选定参考集的描述性效率，不能解释为因果关系或统计显著性。
+当前版本：`usersD609/moondea@0.1.4`。本版修复 JSON 整数校验和同分排名问题，并保留 0.1.3 的产出投影、退化约束和第二阶段数值稳定性修复；详见 CHANGELOG.md。MIT 许可证。结果是相对于选定参考集的描述性效率，不能解释为因果关系或统计显著性。
+
+## 0.1.4 修复内容
+
+- `unit`、`budget` 和两层 `schema` 按 JSON 原始数字确认整数性；`10e-1` 合法，不能用极小非零数或多余小数位静默选中另一行。测量值仍按 Double 处理。
+- 竞争排名按每组最高分确定同分范围，组内按评估顺序展示；最小值和最大值取实际分数，不根据展示位置推断。
+- 独立对照核验每个面板、单位、模型及全部 512 个数值，不接受缺项。
 
 ## 已实现功能
 
@@ -18,14 +24,14 @@ MoonDEA 将可比较单位的投入、产出矩阵转为径向效率、参考同
 
 ## 环境与安装
 
-开发和 CI 固定官方 `moonc v1.0.0-rc1+3c0520448`、`moon/moonrun 0.1.20261126`（2026-11-26 官方版本），满足 `moonc >=1.0.0-rc1`。使用官方 MoonBit 工具链并以 `moon version --all` 核对。支持 wasm-gc、wasm、js、native。JS 需要 Node.js；native 需要平台 C 工具链，Windows 需要 MSVC C++ 工具和 Windows SDK。
+当前源码和 CI 配置固定官方 `moonc v1.0.0-rc2+ca74ebe6d`、`moon/moonrun 0.1.20261207` 及配套 core（已发布 0.1.3 的 CI 使用 RC1），满足 `moonc >=1.0.0-rc1`。使用官方 MoonBit 工具链并以 `moon version --all` 核对。支持 wasm-gc、wasm、js、native。JS 需要 Node.js；native 需要平台 C 工具链，Windows 需要 MSVC C++ 工具和 Windows SDK。
 
-在新消费项目添加精确版本：
+在新消费项目中添加精确版本：
 
 ```sh
 moon new dea-consumer
 cd dea-consumer
-moon add usersD609/moondea@0.1.3
+moon add usersD609/moondea@0.1.4
 ```
 
 消费主包的 `moon.pkg`：
@@ -137,9 +143,9 @@ moon build --deny-warn
 python tools/audit_source.py
 ```
 
-对 wasm-gc、wasm、js、native 分别追加 `--target <target>`。CI 在四后端运行检查、测试、构建、三个场景、接口及格式验证。目前 **69项测试**，其中32个固定种子独立合成面板、**512个 SciPy/HiGHS 最优值**，比较四种规模技术下的投入、产出、加性和方向模型，容差 `1e-6*(1+abs(expected))`，不比较非唯一权重。
+对 wasm-gc、wasm、js、native 分别追加 `--target <target>`。CI 在四后端运行检查、测试、构建、三个场景、接口及格式验证。当前源码 **72 项测试**，其中32个固定种子独立合成面板、**512个 SciPy/HiGHS 最优值**，比较四种规模技术下的投入、产出、加性和方向模型，容差 `1e-6*(1+abs(expected))`，不比较非唯一权重。
 
-独立重算：Python3.9+，`python -m pip install scipy==1.14.1` 后 `python tools/generate_oracles.py`，再 moon fmt 和 moon test。本地最初生成使用 SciPy1.9.1；CI以1.14.1重算并按1e-7相对/绝对容差比较保存值。Python/SciPy 不是运行时依赖。另有解析算例、尺度/置换不变量、最大维度、冗余约束、预算及格式错误回归。
+独立重算（建议使用临时副本，生成器会覆盖夹具和生成测试）：Python 3.10+，安装 `python -m pip install scipy==1.14.1` 后先运行 `python tools/test_verify_oracles.py`，将 `tools/oracle-fixtures.json` 复制为 `expected.json`，运行 `python tools/generate_oracles.py`，用 `python tools/verify_oracles.py expected.json tools/oracle-fixtures.json` 核对，再执行 `moon fmt` 和 `moon test`。本地最初生成使用 SciPy1.9.1；CI以1.14.1重算并按1e-7相对/绝对容差比较保存值。Python/SciPy 不是运行时依赖。另有解析算例、尺度/置换不变量、最大维度、冗余约束、预算及格式错误回归。
 
 内部两阶段单纯形对**列缩放后 binary64 系数**使用 core BigInt 构造的有理数进行消元、符号和比值比较，保留全部原约束；采用 Bland 选择和迭代上限。输入计量、列缩放、公开结果和原单位投影仍为 Double，不是原始十进制测量的精确算术证书或条件数保证。第二阶段对固定径向面的上下界使用相对 `1e-12` 舍入余量，并保留第一阶段因子；多重最优时同伴权重不唯一。原约束尺度容差 `1e-7`，投影按径向目标归一化的相对容差 `1e-6`；实质违约、非有限目标及预算耗尽仍显式失败。有理数运算增加 CPU/内存开销，尤其是大面板和近退化约束；尺寸和迭代限制不是延迟保证，不宜在无超时隔离的服务中直接处理不可信批量请求。没有性能或统计覆盖率百分比的承诺。
 
@@ -154,7 +160,7 @@ python tools/audit_source.py
 - 报告成功统计值显式输出 JSON 数值，全部失败仍输出 null，不再泄漏 Option 的数组表示。
 - 窗口池化兼容文档允许的最长 Unicode 单位名称，使用有界且唯一的参考标识。
 - 强有效性诊断拒绝非有限 factor/松弛值，避免可变结果数组被修改后 NaN 误判。
-- 无公共接口签名变化；该历史版本基线为 `moonc 0.10.22+124d61d05`；当前 0.1.3 的工具链见上方环境章节。
+- 无公共接口签名变化；该历史版本基线为 `moonc 0.10.22+124d61d05`；0.1.3 发布基线及当前开发工具链见上方环境章节。
 
 
 ## 0.1.3 修复记录（2026-12-05）
@@ -163,4 +169,4 @@ python tools/audit_source.py
 - 拒绝零/非有限径向因子，以及目标、加权投影和松弛量的非有限算术结果。
 - 修复相近最小比值、近重合约束和第二阶段舍入面导致的误判；仅新增 core BigInt 标准库导入，无外部运行时或公共 API 变化。
 - 新增解析大扩张、真实短缺、溢出、极小最优解、近重复产出、两活跃产出精炼，以及公开 benchmark 的效率/目标/排名回归。
-- 修复自验不代表官方验收通过；旧版 0.1.2 不变，安装时应指定 0.1.3。外部验收证据和私人材料不放入公开仓库。
+- 修复自验不代表官方验收通过；需要复现本节历史版本时指定 0.1.3；正常安装使用上方当前版本。外部验收证据和私人材料不放入公开仓库。

@@ -68,9 +68,54 @@ fn parse_json_document(text : String) -> Result[Json, DeaError] {
   if !json_depth_bounded(text, 8) {
     return Err(Invalid("invalid, duplicate-key or overnested JSON"))
   }
-  Ok(@json.parse(text[:], reject_duplicate_keys=true)) catch {
+  Ok(
+    @json.parse(text[:], reject_duplicate_keys=true, preserve_number_repr=true),
+  ) catch {
     _ => Err(Invalid("invalid, duplicate-key or overnested JSON"))
   }
+}
+
+///|
+// The JSON parser already validates syntax. For discrete control fields a
+// binary64 conversion alone can round a fraction to an integer or to zero.
+// Count the decimal places not cancelled by trailing zeros and the exponent.
+fn exact_integer_token(repr : String?) -> Bool {
+  guard repr is Some(text) else { return false }
+  let mut after_point = false
+  let mut fractional = 0
+  let mut trailing = 0
+  let mut nonzero = false
+  let mut in_exponent = false
+  let mut negative_exp = false
+  let mut exponent = 0
+  for ch in text {
+    if in_exponent {
+      if ch == '-' {
+        negative_exp = true
+      } else if ch != '+' {
+        // Larger exponents cannot change the decision for this bounded token.
+        exponent = (exponent * 10 + (ch.to_int() - '0'.to_int())).min(
+          text.length() + 1,
+        )
+      }
+    } else if ch == 'e' || ch == 'E' {
+      in_exponent = true
+    } else if ch == '.' {
+      after_point = true
+    } else if ch != '-' {
+      if after_point {
+        fractional = fractional + 1
+      }
+      if ch == '0' {
+        trailing = trailing + 1
+      } else {
+        nonzero = true
+        trailing = 0
+      }
+    }
+  }
+  !nonzero ||
+  (if negative_exp { -exponent } else { exponent }) >= fractional - trailing
 }
 
 ///|
@@ -83,7 +128,7 @@ fn decode_table(value : Json) -> Result[PanelTable, DeaError] {
     Err(e) => return Err(e)
   }
   match obj["schema"] {
-    Number(v, ..) if v == 1.0 => ()
+    Number(v, repr~) if v == 1.0 && exact_integer_token(repr) => ()
     _ => return Err(Invalid("unsupported panel schema"))
   }
   let names : Array[String] = @json.from_json(obj["names"]) catch {

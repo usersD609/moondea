@@ -56,3 +56,22 @@ test "report statistics serialize as numeric scalars or null through public requ
   let failed = benchmark_report(table.dataset(), table.dataset(), CRS, budget=0).unwrap()
   check(failed, true)
 }
+
+///|
+test "competition rank preserves near-tie evaluation order and actual extrema" {
+  let d = Dataset::new(
+    ["first", "best", "last", "third"],
+    [[1.0000001], [1.0], [2.0], [1.00000025]],
+    [[1.0], [1.0], [1.0], [1.0]],
+  ).unwrap()
+  for output in [false, true] {
+    let summary = summarize(evaluate(d, d, CRS, output~), output~).unwrap()
+    assert_eq(summary.rows.map(fn(r) { r.unit }), [
+      "first", "best", "third", "last",
+    ])
+    assert_eq(summary.rows.map(fn(r) { r.rank }), [1, 1, 3, 4])
+    assert_true(summary.rows[0].score < summary.rows[1].score)
+    assert_eq(summary.maximum, Some(1.0))
+    assert_eq(summary.minimum, Some(0.5))
+  }
+}

@@ -87,36 +87,38 @@ pub fn summarize(
       }
     }
   }
-  // Bounded stable insertion sort; ties preserve evaluation order.
-  for i in 1..<rows.length() {
-    let value = rows[i]
-    let mut j = i
-    while j > 0 && rows[j - 1].score < value.score {
-      rows[j] = rows[j - 1]
-      j = j - 1
-    }
-    rows[j] = value
+  if rows.length() == 0 {
+    return Ok({ rows, failures, mean: None, minimum: None, maximum: None, })
   }
+  // Group by the highest score in each tie, not by adjacent differences.
+  // Keep the original evaluation index: near-ties must also retain input order.
+  let order = Array::makei(rows.length(), fn(i) { i })
+  order.sort_by(fn(i, j) { rows[j].score.compare(rows[i].score) })
+  let maximum = rows[order[0]].score
+  let minimum = rows[order[order.length() - 1]].score
   let mut rank = 1
-  let mut anchor = if rows.length() > 0 { rows[0].score } else { 0.0 }
-  for i in 0..<rows.length() {
+  let mut anchor = maximum
+  for position, i in order {
     if (rows[i].score - anchor).abs() > 1.0e-7 * (1.0 + anchor.abs()) {
-      rank = i + 1
+      rank = position + 1
       anchor = rows[i].score
     }
     rows[i] = { ..rows[i], rank, }
   }
-  if rows.length() == 0 {
-    Ok({ rows, failures, mean: None, minimum: None, maximum: None, })
-  } else {
-    Ok({
-      rows,
-      failures,
-      mean: Some(total / rows.length().to_double()),
-      minimum: Some(rows[rows.length() - 1].score),
-      maximum: Some(rows[0].score),
-    })
-  }
+  order.sort_by(fn(i, j) {
+    if rows[i].rank == rows[j].rank {
+      i - j
+    } else {
+      rows[i].rank - rows[j].rank
+    }
+  })
+  Ok({
+    rows: order.map(fn(i) { rows[i] }),
+    failures,
+    mean: Some(total / rows.length().to_double()),
+    minimum: Some(minimum),
+    maximum: Some(maximum),
+  })
 }
 
 ///|

@@ -34,3 +34,12 @@ test "JSON depth guard preserves eight levels and ignores escaped string bracket
   assert_true(json_depth_bounded("[]]", 8) == false)
   assert_true(numeric_cell("[[[[[[[[[[0]]]]]]]]]]") is Err(_))
 }
+
+///|
+test "snapshot schema validates the exact JSON number before decoding" {
+  let snap = fn(version : String) {
+    "{\"schema\":\{version},\"names\":[\"A\"],\"inputs\":[[1]],\"outputs\":[[2]],\"input_names\":[\"x\"],\"output_names\":[\"y\"]}"
+  }
+  assert_true(read_json(snap("1.00000000000000001")) is Err(Invalid(_)))
+  assert_true(read_json(snap("10e-1")) is Ok(_))
+}

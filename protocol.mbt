@@ -8,12 +8,12 @@ fn request_int(
 ) -> Result[Int32, DeaError] {
   match obj.get(name) {
     None => Ok(fallback)
-    Some(Number(v, ..)) => {
+    Some(Number(v, repr~)) => {
       if !finite(v) || v < minimum.to_double() || v > maximum.to_double() {
         return Err(Invalid("integer field out of range: " + name))
       }
       let i = v.to_int()
-      if i.to_double() != v {
+      if i.to_double() != v || !exact_integer_token(repr) {
         Err(Invalid("noninteger field: " + name))
       } else {
         Ok(i)
@@ -136,7 +136,7 @@ pub fn execute_request(text : String) -> Result[Json, DeaError] {
     Err(e) => return Err(e)
   }
   match obj["schema"] {
-    Number(v, ..) if v == 1.0 => ()
+    Number(v, repr~) if v == 1.0 && exact_integer_token(repr) => ()
     _ => return Err(Invalid("unsupported request schema"))
   }
   let data = match decode_table(obj["data"]) {

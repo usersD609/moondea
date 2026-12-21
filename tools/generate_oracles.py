@@ -1,6 +1,6 @@
 """Independent synthetic DEA fixtures from SciPy/HiGHS, seed 6092026.
 No production MoonBit coefficients or solver code are imported.
-Run from repository root with Python 3.9+ and scipy==1.14.1.
+Run from repository root with Python 3.10+ and scipy==1.14.1.
 """
 import json
 import random
