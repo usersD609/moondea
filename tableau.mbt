@@ -92,26 +92,41 @@ fn Tableau::pivot(
 }
 
 ///|
+fn Tableau::reduced_cost(
+  self : Tableau,
+  costs : Array[Double],
+  column : Int32,
+) -> Precise {
+  let mut reduced = precise(costs[column])
+  for i in 0..<self.rows.length() {
+    reduced = reduced.sub(
+      precise(costs[self.basis[i]]).mul(self.rows[i][column]),
+    )
+  }
+  reduced
+}
+
+///|
 fn Tableau::optimize(
   self : Tableau,
   costs : Array[Double],
   allowed : Int32,
   budget : Int32,
+  primary? : Array[Double],
 ) -> Result[Unit, DeaError] {
   while true {
     // Bland's first improving column and basis-index tie break avoid cycling.
     let mut entering = -1
     for j in 0..<allowed {
-      let mut reduced = precise(costs[j])
-      for i in 0..<self.rows.length() {
-        reduced = reduced.sub(
-          precise(costs[self.basis[i]]).mul(self.rows[i][j]),
-        )
-      }
+      let reduced = self.reduced_cost(costs, j)
       if !reduced.valid() {
         return Err(Numerical("nonfinite reduced cost"))
       }
       if reduced.sign() > 0 {
+        if primary is Some(original) &&
+          self.reduced_cost(original, j).sign() != 0 {
+          continue
+        }
         entering = j
         break
       }
@@ -156,6 +171,7 @@ fn solve_linear(
   b : Array[Double],
   c : Array[Double],
   budget : Int32,
+  slack_weights~ : Array[Double] = [],
 ) -> Result[LinearSolution, DeaError] {
   let n = c.length()
   if n == 0 ||
@@ -163,6 +179,7 @@ fn solve_linear(
     a.length() != b.length() ||
     b.length() == 0 ||
     b.length() > 96 ||
+    slack_weights.length() > b.length() ||
     budget < 0 ||
     budget > 50000 {
     return Err(Invalid("internal model size or iteration budget invalid"))
@@ -235,14 +252,30 @@ fn solve_linear(
     Err(e) => return Err(e)
     Ok(_) => ()
   }
+  let secondary = Array::make(t.columns, 0.0)
+  if !slack_weights.is_empty() {
+    for i, weight in slack_weights {
+      if !finite(weight) || weight <= 0.0 {
+        return Err(Numerical("invalid slack weight"))
+      }
+      secondary[n + i] = weight
+    }
+    match t.optimize(secondary, t.artificial_start, budget, primary=costs) {
+      Err(e) => return Err(e)
+      Ok(_) => ()
+    }
+  }
   // Verify reduced costs after termination and absence of artificial basic mass.
   for j in 0..<t.artificial_start {
-    let mut reduced = precise(costs[j])
-    for i in 0..<t.rows.length() {
-      reduced = reduced.sub(precise(costs[t.basis[i]]).mul(t.rows[i][j]))
-    }
+    let reduced = t.reduced_cost(costs, j)
     if !reduced.valid() || reduced.sign() > 0 {
       return Err(Numerical("optimal tableau reduced-cost residual"))
+    }
+    if !slack_weights.is_empty() && reduced.sign() == 0 {
+      let extra = t.reduced_cost(secondary, j)
+      if !extra.valid() || extra.sign() > 0 {
+        return Err(Numerical("slack objective reduced-cost residual"))
+      }
     }
   }
   for i in 0..<t.rows.length() {

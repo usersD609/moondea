@@ -9,60 +9,7 @@ pub fn radial_refined(
   output~ : Bool = false,
   budget~ : Int32 = 10000,
 ) -> Result[RadialResult, DeaError] {
-  let first = match
-    (if output {
-      output_radial(data, unit, reference, returns, budget~)
-    } else {
-      input_radial(data, unit, reference, returns, budget~)
-    }) {
-    Ok(v) => v
-    Err(e) => return Err(e)
-  }
-  let p = match scale_panel(data, unit, reference) {
-    Ok(v) => v
-    Err(e) => return Err(e)
-  }
-  let n = reference.size()
-  let a = []
-  let b = []
-  for j in 0..<data.input_count() {
-    a.push(p.x.map(fn(x) { x[j] }))
-    // A binary64 radial optimum can round just outside the feasible face.
-    // Use a relative 1e-12 fixing tolerance (well below projection 1e-6),
-    // retaining the first-stage factor in the public result.
-    b.push(
-      p.x0[j] * (if output { 1.0 } else { first.factor }) * (1.0 + 1.0e-12),
-    )
-  }
-  for j in 0..<data.output_count() {
-    a.push(p.y.map(fn(y) { -y[j] }))
-    b.push(
-      -p.y0[j] * (if output { first.factor } else { 1.0 }) * (1.0 - 1.0e-12),
-    )
-  }
-  returns_constraints(a, b, n, n, returns)
-  let c = Array::make(n, 0.0)
-  for i in 0..<n {
-    for j in 0..<data.input_count() {
-      c[i] = c[i] - p.x[i][j] / p.x0[j]
-    }
-    for j in 0..<data.output_count() {
-      c[i] = c[i] + p.y[i][j] / p.y0[j]
-    }
-  }
-  let sol = match solve_linear(a, b, c, budget - first.iterations) {
-    Ok(v) => v
-    Err(e) => return Err(e)
-  }
-  projection(
-    data,
-    unit,
-    reference,
-    sol.values,
-    first.factor,
-    first.iterations + sol.iterations,
-    output~,
-  )
+  solve_radial(data, unit, reference, returns, output, true, budget)
 }
 
 ///|

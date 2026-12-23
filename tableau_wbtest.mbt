@@ -4,6 +4,22 @@ fn near(a : Double, b : Double) -> Unit raise {
 }
 
 ///|
+test "secondary improvement respects the primary optimum and shared pivot budget" {
+  let rows = [[1.0, 0.0], [0.0, 1.0], [0.0, -1.0]]
+  let bounds = [1.0, 1.0, 0.0]
+  let primary = [1.0, 0.0]
+  let slack_weights = [2.0, 1.0, 2.0]
+  assert_true(
+    solve_linear(rows, bounds, primary, 1, slack_weights~)
+    is Err(IterationLimit),
+  )
+  let optimum = solve_linear(rows, bounds, primary, 2, slack_weights~).unwrap()
+  assert_eq(optimum.objective, 1.0)
+  assert_eq(optimum.values[1], 1.0)
+  assert_eq(optimum.iterations, 2)
+}
+
+///|
 test "two phase optimization and original feasibility" {
   let s = solve_linear([[6.0, 4.0], [1.0, 2.0]], [24.0, 6.0], [5.0, 4.0], 1000).unwrap()
   near(s.objective, 21.0)

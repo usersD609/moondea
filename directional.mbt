@@ -44,14 +44,14 @@ pub fn directional(
   }
   // Scaled direction coefficients must remain above simplex pivot resolution.
   for j in 0..<gx.length() {
-    if gx[j] > 0.0 && gx[j] * p.x0[j] < 1.0e-8 {
+    if gx[j] > 0.0 && gx[j] * p.relative_x0[j] < 1.0e-8 {
       return Err(
         Invalid("scaled input direction is below numerical resolution"),
       )
     }
   }
   for j in 0..<gy.length() {
-    if gy[j] > 0.0 && gy[j] * p.y0[j] < 1.0e-8 {
+    if gy[j] > 0.0 && gy[j] * p.relative_y0[j] < 1.0e-8 {
       return Err(
         Invalid("scaled output direction is below numerical resolution"),
       )
@@ -98,9 +98,11 @@ pub fn directional(
     )
   }
   for j in 0..<gy.length() {
-    residual = residual.max(
-      (1.0 + beta * gy[j] - py[j] / data.ys[unit][j]).max(0.0),
-    )
+    let target = (1.0 + beta * gy[j]) * data.ys[unit][j]
+    if !finite(target) || target <= 0.0 || !finite(py[j]) {
+      return Err(Numerical("invalid directional output projection"))
+    }
+    residual = residual.max((target - py[j]).max(0.0) / target)
   }
   if !finite(beta) || !finite(residual) || residual > 1.0e-6 {
     return Err(Numerical("directional residual validation failed"))
