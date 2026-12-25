@@ -18,7 +18,7 @@ pub fn additive(
     Ok(v) => v
     Err(e) => return Err(e)
   }
-  let n = reference.size()
+  let n = p.indices.length()
   let a = []
   let b = []
   for j in 0..<data.input_count() {
@@ -26,8 +26,8 @@ pub fn additive(
     b.push(p.x0[j])
   }
   for j in 0..<data.output_count() {
-    a.push(p.y.map(fn(y) { -y[j] }))
-    b.push(-p.y0[j])
+    a.push(p.y.map(fn(y) { y[j].neg() }))
+    b.push(p.y0[j].neg())
   }
   returns_constraints(a, b, n, n, returns)
   // A combined Double cost per peer can erase a small improvement when
@@ -38,12 +38,19 @@ pub fn additive(
     slack_weights.push(slack_weight(y))
   }
   let sol = match
-    solve_linear(a, b, Array::make(n, 0.0), budget, slack_weights~) {
+    solve_model(a, b, Array::make(n, 0.0), budget, slack_weights~) {
     Ok(v) => v
     Err(e) => return Err(e)
   }
   let target = match
-    projection(data, unit, reference, sol.values, 1.0, sol.iterations) {
+    projection(
+      data,
+      unit,
+      reference,
+      p.peer_weights(sol.values, reference.size()),
+      1.0,
+      sol.iterations,
+    ) {
     Ok(v) => v
     Err(e) => return Err(e)
   }

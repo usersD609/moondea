@@ -18,14 +18,14 @@ priv struct Tableau {
 
 ///|
 fn Tableau::new(
-  a : Array[Array[Double]],
-  b : Array[Double],
+  a : Array[Array[Precise]],
+  b : Array[Precise],
   n : Int32,
 ) -> Tableau {
   let m = b.length()
   let mut extra = 0
   for x in b {
-    if x < 0.0 {
+    if x.sign() < 0 {
       extra = extra + 1
     }
   }
@@ -36,9 +36,9 @@ fn Tableau::new(
   let mut art = n + m
   for i in 0..<m {
     let row = Array::make(columns, precise(0.0))
-    let sign = if b[i] < 0.0 { -1.0 } else { 1.0 }
+    let sign = if b[i].sign() < 0 { -1.0 } else { 1.0 }
     for j in 0..<n {
-      row[j] = precise(a[i][j] * sign)
+      row[j] = if sign < 0.0 { a[i][j].neg() } else { a[i][j] }
     }
     row[n + i] = precise(sign)
     if sign < 0.0 {
@@ -49,7 +49,7 @@ fn Tableau::new(
       basis.push(n + i)
     }
     rows.push(row)
-    rhs.push(precise(b[i] * sign))
+    rhs.push(b[i].abs())
   }
   { rows, rhs, basis, columns, artificial_start: n + m, iterations: 0, }
 }
@@ -168,9 +168,9 @@ fn Tableau::optimize(
 ///|
 /// Internal bounded maximization of c*x subject to A*x <= b and x >= 0.
 /// Public callers supply only validated and scaled DEA models.
-fn solve_linear(
-  a : Array[Array[Double]],
-  b : Array[Double],
+fn solve_model(
+  a : Array[Array[Precise]],
+  b : Array[Precise],
   c : Array[Double],
   budget : Int32,
   slack_weights~ : Array[Precise] = [],
@@ -191,13 +191,13 @@ fn solve_linear(
       return Err(Invalid("internal ragged model"))
     }
     for x in row {
-      if !finite(x) {
+      if !x.valid() {
         return Err(Numerical("nonfinite coefficient"))
       }
     }
   }
   for x in b {
-    if !finite(x) {
+    if !x.valid() {
       return Err(Numerical("nonfinite bound"))
     }
   }
@@ -302,9 +302,12 @@ fn solve_linear(
   for i in 0..<a.length() {
     let mut lhs = 0.0
     for j in 0..<n {
-      lhs = lhs + a[i][j] * values[j]
+      lhs = lhs + a[i][j].value() * values[j]
     }
-    if !finite(lhs) || lhs > b[i] + 1.0e-7 * (1.0 + b[i].abs()) {
+    let bound = b[i].value()
+    if !finite(lhs) ||
+      !finite(bound) ||
+      lhs > bound + 1.0e-7 * (1.0 + bound.abs()) {
       return Err(Numerical("original constraint residual"))
     }
   }

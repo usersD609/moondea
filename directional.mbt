@@ -70,33 +70,33 @@ pub fn directional(
       )
     }
   }
-  let n = reference.size()
+  let n = p.indices.length()
   let a = []
   let b = []
   for j in 0..<gx.length() {
     let row = p.x.map(fn(x) { x[j] })
-    row.push(gx[j] * p.x0[j])
+    row.push(precise(gx[j]).mul(p.x0[j]))
     a.push(row)
     b.push(p.x0[j])
   }
   for j in 0..<gy.length() {
-    let row = p.y.map(fn(y) { -y[j] })
-    row.push(gy[j] * p.y0[j])
+    let row = p.y.map(fn(y) { y[j].neg() })
+    row.push(precise(gy[j]).mul(p.y0[j]))
     a.push(row)
-    b.push(-p.y0[j])
+    b.push(p.y0[j].neg())
   }
   returns_constraints(a, b, n + 1, n, returns)
   let c = Array::make(n + 1, 0.0)
   c[n] = 1.0
-  let sol = match solve_linear(a, b, c, budget) {
+  let sol = match solve_model(a, b, c, budget) {
     Ok(v) => v
     Err(e) => return Err(e)
   }
-  let weights = sol.values[:n].to_owned()
+  let weights = p.peer_weights(sol.values, reference.size())
   let beta = sol.values[n]
   let px = Array::make(gx.length(), 0.0)
   let py = Array::make(gy.length(), 0.0)
-  for i in 0..<n {
+  for i in 0..<reference.size() {
     for j in 0..<gx.length() {
       px[j] = px[j] + weights[i] * reference.xs[i][j]
     }

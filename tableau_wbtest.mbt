@@ -1,4 +1,22 @@
 ///|
+// Small binary64 tableaux for testing the generic solver independent of DEA.
+fn solve_linear(
+  a : Array[Array[Double]],
+  b : Array[Double],
+  c : Array[Double],
+  budget : Int32,
+  slack_weights~ : Array[Precise] = [],
+) -> Result[LinearSolution, DeaError] {
+  solve_model(
+    a.map(fn(row) { row.map(precise) }),
+    b.map(precise),
+    c,
+    budget,
+    slack_weights~,
+  )
+}
+
+///|
 fn near(a : Double, b : Double) -> Unit raise {
   assert_true((a - b).abs() < 1.0e-6 * (1.0 + b.abs()))
 }

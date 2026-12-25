@@ -34,10 +34,11 @@ fn compatible(data : Dataset, reference : Dataset) -> Result[Unit, DeaError] {
 
 ///|
 priv struct ScaledPanel {
-  x : Array[Array[Double]]
-  y : Array[Array[Double]]
-  x0 : Array[Double]
-  y0 : Array[Double]
+  indices : Array[Int32]
+  x : Array[Array[Precise]]
+  y : Array[Array[Precise]]
+  x0 : Array[Precise]
+  y0 : Array[Precise]
   relative_x0 : Array[Double]
   relative_y0 : Array[Double]
 }
@@ -48,61 +49,135 @@ fn binary_scale(maximum : Double) -> Double {
 }
 
 ///|
-// A column may come from parsing decimals (3/10) or multiplying a whole
-// column by a unit (3*0.1). Never mix the two encodings within a column:
-// doing so could collapse 0.3 and its distinct successor to the same value.
-fn on_grid(value : Double, scale : Double, multiply : Bool) -> Bool {
-  let ticks = (value * scale).round()
-  if multiply {
-    ticks * (1.0 / scale) == value
-  } else {
-    ticks / scale == value
+// Dominated columns are redundant by free disposal. Transfer their whole
+// intensity to the dominating peer: inputs never grow, outputs never shrink,
+// and the intensity sum (hence every returns constraint) is unchanged.
+// Check the original range before presolve and retain ties and tradeoffs.
+fn undominated(
+  xs : Array[Array[Double]],
+  ys : Array[Array[Double]],
+) -> Array[Int32] {
+  let indices = []
+  for i in 0..<xs.length() {
+    let dominated = for k in 0..<xs.length() {
+      if i == k {
+        continue
+      }
+      let mut strict = false
+      let mut worse = false
+      for j, v in xs[i] {
+        if xs[k][j] > v {
+          worse = true
+          break
+        }
+        if xs[k][j] < v {
+          strict = true
+        }
+      }
+      if worse {
+        continue
+      }
+      for j, v in ys[i] {
+        if ys[k][j] < v {
+          worse = true
+          break
+        }
+        if ys[k][j] > v {
+          strict = true
+        }
+      }
+      if strict && !worse {
+        break true
+      }
+    } nobreak {
+      false
+    }
+    if !dominated {
+      indices.push(i)
+    }
   }
+  indices
 }
 
 ///|
-// Find a common decimal unit only if EVERY value, including the evaluated
-// row, round-trips exactly. This keeps 0.1, 0.2, 0.3 collinear without
-// merging adjacent doubles or relaxing any LP inequality. Powers through
-// 10^22 are exactly representable; use binary scaling alone off this grid.
+// A multiplication encoding needs a real unit observation and at least two
+// distinct positive multiples beyond it. Searching arbitrary finer grids
+// would also explain a one-ULP perturbation as an exact integer product.
+fn product_scales(values : Array[Double]) -> Array[Double] {
+  let scales = []
+  for s = 10.0; s <= 1.0e9; s = s * 10.0 {
+    let step = 1.0 / s
+    if !values.contains(step) {
+      continue
+    }
+    let mut first = 0.0
+    for x in values {
+      if x > step && (x * s).round() * step == x {
+        if first != 0.0 && first != x {
+          scales.push(s)
+          break
+        }
+        first = x
+      }
+    }
+  }
+  scales
+}
+
+///|
+fn column_measurement(
+  x : Double,
+  scales : Array[Double],
+  observed : Array[Double],
+) -> Precise {
+  // A real unit and the column spread bound keep these ticks <= 10^6.
+  // Don't reinterpret an off-grid value or collapse distinct observations.
+  for s in scales {
+    let ticks = (x * s).round()
+    if ticks * (1.0 / s) == x {
+      let canonical = ticks / s
+      if canonical != x && !observed.contains(canonical) {
+        // Two units can round products to opposite sides of the same
+        // decimal. Neither reading then uniquely encodes that decimal.
+        for other in scales {
+          let count = (canonical * other).round()
+          if count / other == canonical {
+            let candidate = count * (1.0 / other)
+            if candidate != x && observed.contains(candidate) {
+              return decimal_measurement(x)
+            }
+          }
+        }
+        return precise(ticks).div(precise(s))
+      }
+      break
+    }
+  }
+  decimal_measurement(x)
+}
+
+///|
 fn normalize_columns(
   row : Array[Double],
   peers : Array[Array[Double]],
   maxima : Array[Double],
-) -> Unit {
+) -> (Array[Precise], Array[Array[Precise]]) {
+  let target = []
+  let matrix : Array[Array[Precise]] = Array::makei(peers.length(), fn(_) { [] })
   for j, high in maxima {
-    let scale = for s = 1.0; s <= 1.0e22 && high * s <= 1.0e15; s = s * 10.0 {
-      if (
-          on_grid(row[j], s, false) &&
-          peers.all(fn(p) { on_grid(p[j], s, false) })
-        ) ||
-        (
-          on_grid(row[j], s, true) &&
-          peers.all(fn(p) { on_grid(p[j], s, true) })
-        ) {
-        break s
-      }
-    } nobreak {
-      1.0
+    let evidence = peers.map(fn(peer) { peer[j] })
+    evidence.push(row[j])
+    let scales = product_scales(evidence)
+    let divisor = precise(binary_scale(high))
+    let lift = fn(x : Double) {
+      column_measurement(x, scales, evidence).div(divisor)
     }
-    if scale > 1.0 {
-      row[j] = (row[j] * scale).round()
-      for p in peers {
-        p[j] = (p[j] * scale).round()
-      }
-    }
-    let divisor = binary_scale(
-      if scale > 1.0 {
-        (high * scale).round()
-      } else {
-        high
-      },
-    )
-    row[j] = row[j] / divisor
-    for p in peers {
-      p[j] = p[j] / divisor
+    target.push(lift(row[j]))
+    for i, peer in peers {
+      matrix[i].push(lift(peer[j]))
     }
   }
+  (target, matrix)
 }
 
 ///|
@@ -146,13 +221,31 @@ fn scale_panel(
       }
     }
   }
-  let x = copy_matrix(rx)
-  let y = copy_matrix(ry)
-  let x0 = dx[unit].copy()
-  let y0 = dy[unit].copy()
-  normalize_columns(x0, x, xscale)
-  normalize_columns(y0, y, yscale)
-  Ok({ x, y, x0, y0, relative_x0, relative_y0, })
+  let indices = undominated(rx, ry)
+  let (x0, x) = normalize_columns(
+    dx[unit],
+    indices.map(fn(i) { rx[i] }),
+    xscale,
+  )
+  let (y0, y) = normalize_columns(
+    dy[unit],
+    indices.map(fn(i) { ry[i] }),
+    yscale,
+  )
+  Ok({ indices, x, y, x0, y0, relative_x0, relative_y0, })
+}
+
+///|
+fn ScaledPanel::peer_weights(
+  self : ScaledPanel,
+  values : Array[Double],
+  count : Int32,
+) -> Array[Double] {
+  let result = Array::make(count, 0.0)
+  for k, index in self.indices {
+    result[index] = values[k]
+  }
+  result
 }
 
 ///|
@@ -247,8 +340,8 @@ pub extend Returns with @debug.Debug::{to_repr}
 
 ///|
 fn returns_constraints(
-  a : Array[Array[Double]],
-  b : Array[Double],
+  a : Array[Array[Precise]],
+  b : Array[Precise],
   columns : Int32,
   peers : Int32,
   returns : Returns,
@@ -262,12 +355,18 @@ fn returns_constraints(
     _ => false
   }
   if upper {
-    a.push(Array::makei(columns, fn(j) { if j < peers { 1.0 } else { 0.0 } }))
-    b.push(1.0)
+    a.push(
+      Array::makei(columns, fn(j) { precise(if j < peers { 1.0 } else { 0.0 }) }),
+    )
+    b.push(precise(1.0))
   }
   if lower {
-    a.push(Array::makei(columns, fn(j) { if j < peers { -1.0 } else { 0.0 } }))
-    b.push(-1.0)
+    a.push(
+      Array::makei(columns, fn(j) {
+        precise(if j < peers { -1.0 } else { 0.0 })
+      }),
+    )
+    b.push(precise(-1.0))
   }
 }
 
@@ -297,24 +396,24 @@ fn solve_radial(
     Ok(p) => p
     Err(e) => return Err(e)
   }
-  let n = reference.size()
+  let n = p.indices.length()
   let a = []
   let b = []
   let slack_weights = []
   for j in 0..<data.input_count() {
     let row = p.x.map(fn(x) { x[j] })
-    row.push(if output { 0.0 } else { -p.x0[j] })
+    row.push(if output { precise(0.0) } else { p.x0[j].neg() })
     a.push(row)
-    b.push(if output { p.x0[j] } else { 0.0 })
+    b.push(if output { p.x0[j] } else { precise(0.0) })
     if refine {
       slack_weights.push(slack_weight(p.x0[j]))
     }
   }
   for j in 0..<data.output_count() {
-    let row = p.y.map(fn(y) { -y[j] })
-    row.push(if output { p.y0[j] } else { 0.0 })
+    let row = p.y.map(fn(y) { y[j].neg() })
+    row.push(if output { p.y0[j] } else { precise(0.0) })
     a.push(row)
-    b.push(if output { 0.0 } else { -p.y0[j] })
+    b.push(if output { precise(0.0) } else { p.y0[j].neg() })
     if refine {
       slack_weights.push(slack_weight(p.y0[j]))
     }
@@ -322,7 +421,7 @@ fn solve_radial(
   returns_constraints(a, b, n + 1, n, returns)
   let c = Array::make(n + 1, 0.0)
   c[n] = if output { 1.0 } else { -1.0 }
-  let sol = match solve_linear(a, b, c, budget, slack_weights~) {
+  let sol = match solve_model(a, b, c, budget, slack_weights~) {
     Ok(v) => v
     Err(e) => return Err(e)
   }
@@ -333,7 +432,7 @@ fn solve_radial(
     data,
     unit,
     reference,
-    sol.values[:n].to_owned(),
+    p.peer_weights(sol.values, reference.size()),
     sol.values[n],
     sol.iterations,
     output~,

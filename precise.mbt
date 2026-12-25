@@ -1,5 +1,5 @@
 ///|
-// Internal rational scalars preserve the exact binary64 LP coefficients through
+// Internal rational scalars preserve the exact normalized LP coefficients through
 // simplex pivots. Only the final public result is rounded to Double. This avoids
 // treating near-parallel rows as redundant or weakening feasibility tolerances.
 priv struct Precise {
@@ -162,9 +162,56 @@ fn Precise::div(self : Precise, other : Precise) -> Precise {
 }
 
 ///|
-// Invert the positive scaled measurement *after* lifting it to a rational.
-// Rounding 1/x first can reverse the order of two almost equal slack sums.
-fn slack_weight(x : Double) -> Precise {
-  let p = precise(x)
+fn Precise::neg(self : Precise) -> Precise {
+  { numerator: -self.numerator, denominator: self.denominator, }
+}
+
+///|
+fn slack_weight(p : Precise) -> Precise {
   { numerator: p.denominator, denominator: p.numerator, }
+}
+
+///|
+// The SDK's shortest round-trip string is determined by this value alone.
+// The significand fits in 17 digits but the denominator can exceed 10^22.
+// Only called on validated, positive measurements, never on raw user text.
+fn decimal_measurement(x : Double) -> Precise {
+  if x == x.round() {
+    return precise(x)
+  }
+  let mut digits = 0L
+  let mut fraction = false
+  let mut places = 0
+  let mut exponent = 0
+  let mut negative = false
+  let mut after_e = false
+  for ch in x.to_string() {
+    match ch {
+      '.' => fraction = true
+      'e' | 'E' => after_e = true
+      '-' => negative = true
+      '+' => ()
+      _ => {
+        let digit = ch.to_int() - '0'.to_int()
+        if after_e {
+          exponent = exponent * 10 + digit
+        } else {
+          digits = 10L * digits + digit.to_int64()
+          if fraction {
+            places = places + 1
+          }
+        }
+      }
+    }
+  }
+  let shift = (if negative { -exponent } else { exponent }) - places
+  let scale = @bigint.BigInt::from_int(10).pow(
+    @bigint.BigInt::from_int(shift.abs()),
+  )
+  let ticks = @bigint.BigInt::from_int64(digits)
+  if shift > 0 {
+    rational(ticks * scale, @bigint.BigInt::from_int(1))
+  } else {
+    rational(ticks, scale)
+  }
 }
