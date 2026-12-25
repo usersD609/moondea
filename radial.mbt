@@ -132,24 +132,17 @@ fn panel_steps(panel : Array[Array[Double]]) -> Array[Double?] {
       for x in column {
         let ticks = (x * scale).round()
         if ticks > 1.0e6 || ticks * step != x {
-          // A subset of the frontier cannot establish a conversion for
-          // the whole panel. Leave mixed columns to the target-aware rule.
+          // Only reject this scale: 30 * 0.01 is not 3 * 0.1, for
+          // example. A finer observed unit may reproduce every row.
           uniform = false
+          break
         }
-        if ticks > 1.0e6 || x <= step {
-          continue
-        }
-        let decimal = ticks / scale == x
-        let product = ticks * step == x
-        if decimal && !product {
-          return None
-        }
-        if product {
+        if x > step {
           if first != 0.0 && first != x {
             distinct = true
           }
           first = x
-          if !decimal {
+          if ticks / scale != x {
             witness = true
           }
         }
@@ -228,6 +221,9 @@ fn split_step(
   peers : Array[Array[Double]],
   j : Int32,
 ) -> (Double?, Double?) {
+  // A complete finer grid is stronger evidence than a coarser subset.
+  // Save the first mixed candidate only as a fallback.
+  let mut fallback : (Double?, Double?) = (None, None)
   for scale = 10.0; scale <= 1.0e9; scale = scale * 10.0 {
     let step = 1.0 / scale
     let nt = (target * scale).round()
@@ -262,13 +258,19 @@ fn split_step(
       }
     }
     if anchor && distinct && witness {
-      if mixed && nt / scale == target {
-        return (None, Some(scale))
+      if !mixed {
+        return (Some(step), None)
       }
-      return (Some(step), None)
+      if fallback is (None, None) {
+        fallback = if nt / scale == target {
+          (None, Some(scale))
+        } else {
+          (Some(step), None)
+        }
+      }
     }
   }
-  (None, None)
+  fallback
 }
 
 ///|

@@ -241,3 +241,66 @@ test "both spellings of a tick stay ordered between adjacent readings" {
     }
   }
 }
+
+///|
+test "an incompatible coarser tick cannot veto a complete finer grid" {
+  // 30 * 0.01 is 0.3, which is not 3 * 0.1. The larger unit is
+  // disqualified, but every active row is still an exact 0.01 multiple.
+  let ticks = [1.0, 7.0, 10.0, 21.0, 30.0, 35.0]
+  let coords = ticks.map(fn(t) { [t * 0.01, 36.0 - t] })
+  let names = ["one", "left", "ten", "mid", "thirty", "right"]
+  let d = Dataset::new(names, coords, [[2.0], [2.0], [2.0], [1.0], [2.0], [2.0]]).unwrap()
+  let p = d.select([1, 5]).unwrap()
+  // With VRS, x2 forces >= 1/2 on the right and x1 forces <= 1/2.
+  for panel in [d, d.select([5, 4, 2, 3, 1, 0]).unwrap()] {
+    let mid = panel.select([3]).unwrap()
+    let result = radial_refined(mid, 0, p, VRS, output=true).unwrap()
+    assert_eq(result.factor, 2.0)
+    assert_eq(result.weights, [0.5, 0.5])
+    assert_eq(additive(mid, 0, p, VRS).unwrap().normalized_gain, 1.0)
+    assert_eq(
+      directional(mid, 0, p, VRS, [0.0, 0.0], [1.0]).unwrap().distance,
+      1.0,
+    )
+  }
+  let dual = Dataset::new(
+    names,
+    [[1.0], [1.0], [1.0], [2.0], [1.0], [1.0]],
+    coords,
+  ).unwrap()
+  let rev = input_radial(dual, 3, dual.select([5, 1]).unwrap(), VRS).unwrap()
+  assert_eq(rev.factor, 0.5)
+  assert_eq(rev.weights, [0.5, 0.5])
+}
+
+///|
+test "split tables prefer a complete unit to a coarser mixed subset" {
+  // All peers are exact multiples of 0.01. Although 0.1 and 7*0.1 are
+  // present, their coarser grid misses the two binding observations.
+  let xs = [
+    [0.01, 81.0],
+    [5.0 * 0.01, 75.0],
+    [0.1, 71.0],
+    [35.0 * 0.01, 45.0],
+    [70.0 * 0.01, 10.0],
+  ]
+  let names = ["unit", "left", "ten", "right", "seventy"]
+  let peers = Dataset::new(names, xs, [[0.25], [2.0], [0.25], [2.0], [0.25]]).unwrap()
+  let target = Dataset::new(["target"], [[0.2, 60.0]], [[1.0]]).unwrap()
+  // The two inputs force equal weights at the optimum. No other pair
+  // has output 2; every peer satisfies 100*x1 + x2 >= 80.
+  let r = radial_refined(target, 0, peers, VRS, output=true).unwrap()
+  assert_eq(r.factor, 2.0)
+  assert_eq(r.weights, [0.0, 0.5, 0.0, 0.5, 0.0])
+  let short = Dataset::new(["short"], [[0.2, 59.99999999999999]], [[1.0]]).unwrap()
+  assert_true(output_radial(short, 0, peers, VRS) is Err(Infeasible))
+  // Dual case: every peer has 100*y1 + y2 <= 80.
+  let ys = [[0.01, 79.0], xs[1], [0.1, 69.0], xs[3], xs[4]]
+  let dual = Dataset::new(names, [[4.0], [1.0], [4.0], [1.0], [4.0]], ys).unwrap()
+  let goal = Dataset::new(["goal"], [[2.0]], [[0.2, 60.0]]).unwrap()
+  let result = input_radial(goal, 0, dual, VRS).unwrap()
+  assert_eq(result.factor, 0.5)
+  assert_eq(result.weights, r.weights)
+  let high = Dataset::new(["high"], [[2.0]], [[0.2, 60.00000000000001]]).unwrap()
+  assert_true(input_radial(high, 0, dual, VRS) is Err(Infeasible))
+}
