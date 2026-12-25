@@ -70,7 +70,9 @@ pub fn summarize(
   }
   let rows : Array[ScoreRow] = []
   let mut failures = 0
-  let mut total = 0.0
+  // Sum the reported binary scores exactly. Even three copies of 0.1
+  // otherwise have a rounded mean above the maximum.
+  let mut total = precise(0.0)
   for result in results {
     match result {
       Err(_) => failures = failures + 1
@@ -83,7 +85,7 @@ pub fn summarize(
           return Err(Numerical("summary score overflow"))
         }
         rows.push({ unit: v.unit, score, factor: v.factor, rank: 0, })
-        total = total + score
+        total = total.add(precise(score))
       }
     }
   }
@@ -115,7 +117,7 @@ pub fn summarize(
   Ok({
     rows: order.map(fn(i) { rows[i] }),
     failures,
-    mean: Some(total / rows.length().to_double()),
+    mean: Some(total.div(precise(rows.length().to_double())).value()),
     minimum: Some(minimum),
     maximum: Some(maximum),
   })

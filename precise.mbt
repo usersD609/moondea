@@ -86,28 +86,37 @@ fn Precise::compare(self : Precise, other : Precise) -> Int32 {
 
 ///|
 fn Precise::value(self : Precise) -> Double {
-  // Divide similarly sized integers before converting: converting a large
-  // numerator/denominator separately would produce Infinity/Infinity.
   if self.sign() == 0 {
     return 0.0
   }
-  let shift = 54 +
-    self.denominator.bit_length() -
-    self.numerator.abs().bit_length()
-  let scaled = if shift >= 0 {
-    (self.numerator.abs() << shift) / self.denominator
+  // Determine the binade before dividing. Conversion of either operand to
+  // Double (or truncation to a fixed number of guard bits) loses the tie.
+  let a = self.numerator.abs()
+  let b = self.denominator
+  let k = a.bit_length() - b.bit_length()
+  let lower = if k >= 0 {
+    a.compare(b << k) < 0
   } else {
-    self.numerator.abs() / (self.denominator << -shift)
+    (a << -k).compare(b) < 0
   }
-  let mut value = scaled.to_double()
-  if shift >= 0 {
-    for _ in 0..<shift {
-      value = value * 0.5
-    }
+  let exponent = (if lower { k - 1 } else { k }).max(-1022)
+  let value = if exponent > 1023 {
+    0x7ff0000000000000L.reinterpret_as_double()
   } else {
-    for _ in 0..<-shift {
-      value = value * 2.0
+    // Subnormals share the minimum normal spacing. Compare the entire
+    // remainder to half an ulp, then round just once (ties to even).
+    let shift = 52 - exponent
+    let num = if shift > 0 { a << shift } else { a }
+    let den = if shift < 0 { b << -shift } else { b }
+    let q = (num / den).to_int64()
+    let cmp = ((num % den) << 1).compare(den)
+    let significand = if cmp > 0 || (cmp == 0 && (q & 1L) != 0L) {
+      q + 1L
+    } else {
+      q
     }
+    // Include the implicit bit in the addition so a carry advances the exponent.
+    (((exponent + 1022).to_int64() << 52) + significand).reinterpret_as_double()
   }
   if self.sign() < 0 {
     -value

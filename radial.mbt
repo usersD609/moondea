@@ -125,11 +125,17 @@ fn panel_steps(panel : Array[Array[Double]]) -> Array[Double?] {
       if !column.contains(step) {
         continue
       }
+      let mut uniform = true
       let mut first = 0.0
       let mut distinct = false
       let mut witness = false
       for x in column {
         let ticks = (x * scale).round()
+        if ticks > 1.0e6 || ticks * step != x {
+          // A subset of the frontier cannot establish a conversion for
+          // the whole panel. Leave mixed columns to the target-aware rule.
+          uniform = false
+        }
         if ticks > 1.0e6 || x <= step {
           continue
         }
@@ -148,7 +154,7 @@ fn panel_steps(panel : Array[Array[Double]]) -> Array[Double?] {
           }
         }
       }
-      if witness && distinct {
+      if uniform && witness && distinct {
         return Some(step)
       }
     }
@@ -170,6 +176,49 @@ fn column_measurement(x : Double, unit : Double?) -> Precise {
 }
 
 ///|
+// In a mixed column use a *single* decimal coordinate system. Moving only
+// target and whole ticks to a dyadic unit shifts the bound relative to
+// off-grid peers (even across a one-ulp feasibility boundary).
+fn mixed_measurement(
+  x : Double,
+  scale : Double,
+  peers : Array[Array[Double]],
+  j : Int32,
+  input : Bool,
+) -> Precise {
+  let step = 1.0 / scale
+  let n = (x * scale).round()
+  let product = n * step
+  let decimal = n / scale
+  if n > 1.0e6 || product == decimal || (x != product && x != decimal) {
+    return decimal_measurement(x)
+  }
+  let tighter = (product > decimal) == input
+  if x == product {
+    if !tighter && peers.any(fn(peer) { peer[j] == decimal }) {
+      return decimal_measurement(x)
+    }
+    return precise(n).div(precise(scale))
+  }
+  if !tighter || !peers.any(fn(peer) { peer[j] == product }) {
+    return decimal_measurement(x)
+  }
+  // Two adjacent spellings compete for the same tick. Keep the tighter
+  // spelling on the tick and express the other in the original unit ratio.
+  // Bound that displacement by its outer rounding edge so a third reading
+  // immediately next to it cannot be overtaken.
+  let nominal = decimal_measurement(x)
+  let shifted = nominal.div(precise(step).mul(precise(scale)))
+  let next = (x.reinterpret_as_int64() + (if input { -1L } else { 1L })).reinterpret_as_double()
+  let edge = precise(x).add(precise(next)).div(precise(2.0))
+  if (shifted.compare(edge) < 0) == input {
+    edge
+  } else {
+    shifted
+  }
+}
+
+///|
 // Separately constructed tables may each contain too few observations to
 // establish a unit. Never override an established evaluation convention.
 // In a split column require the target itself and at least two distinct
@@ -178,8 +227,7 @@ fn split_step(
   target : Double,
   peers : Array[Array[Double]],
   j : Int32,
-  input : Bool,
-) -> Double? {
+) -> (Double?, Double?) {
   for scale = 10.0; scale <= 1.0e9; scale = scale * 10.0 {
     let step = 1.0 / scale
     let nt = (target * scale).round()
@@ -195,9 +243,9 @@ fn split_step(
       let x = row[j]
       let n = (x * scale).round()
       if n > 1.0e6 || n * step != x {
-        if n / scale == x {
-          mixed = true
-        }
+        // An off-grid observation may bind even when no peer spells the
+        // same tick by division. Preserve that decimal face as well.
+        mixed = true
         continue
       }
       if x == step {
@@ -214,19 +262,13 @@ fn split_step(
       }
     }
     if anchor && distinct && witness {
-      // Both encodings may be present at adjacent readings. When the
-      // target admits both, anchor the more demanding encoding: higher
-      // input or lower output. Keep the other reading strictly distinct.
       if mixed && nt / scale == target {
-        let rounded_up = precise(step).compare(decimal_measurement(step)) > 0
-        if rounded_up != input {
-          return None
-        }
+        return (None, Some(scale))
       }
-      return Some(step)
+      return (Some(step), None)
     }
   }
-  None
+  (None, None)
 }
 
 ///|
@@ -241,13 +283,17 @@ fn normalize_columns(
   let matrix : Array[Array[Precise]] = Array::makei(peers.length(), fn(_) { [] })
   for j, high in maxima {
     let divisor = precise(binary_scale(high))
-    let step = match steps[j] {
-      Some(_) => steps[j]
-      None => split_step(row[j], peers, j, input)
+    let (step, mixed) = match steps[j] {
+      Some(_) => (steps[j], None)
+      None => split_step(row[j], peers, j)
     }
     target.push(column_measurement(row[j], step).div(divisor))
     for i, peer in peers {
-      matrix[i].push(column_measurement(peer[j], step).div(divisor))
+      let value = match mixed {
+        Some(scale) => mixed_measurement(peer[j], scale, peers, j, input)
+        None => column_measurement(peer[j], step)
+      }
+      matrix[i].push(value.div(divisor))
     }
   }
   (target, matrix)
@@ -266,11 +312,42 @@ fn scale_panel(
   if unit < 0 || unit >= data.size() {
     return Err(Invalid("evaluation row index outside dataset"))
   }
-  let common = data.same_conversion(reference)
-  let dx = if common { data.base_x } else { data.xs }
-  let dy = if common { data.base_y } else { data.ys }
-  let rx = if common { reference.base_x } else { reference.xs }
-  let ry = if common { reference.base_y } else { reference.ys }
+  let (dx, dy, rx, ry, sx, sy) = if data.same_conversion(reference) {
+    (
+      data.base_x,
+      data.base_y,
+      reference.base_x,
+      reference.base_y,
+      data.steps_x,
+      data.steps_y,
+    )
+  } else {
+    let cx = data.units_x.mapi(fn(j, u) { u == reference.units_x[j] })
+    let cy = data.units_y.mapi(fn(j, u) { u == reference.units_y[j] })
+    let x = common_basis(data.base_x, data.xs, cx)
+    let y = common_basis(data.base_y, data.ys, cy)
+    let (tx, ty) = measurement_steps(x, y)
+    // Re-infer only in the columns compared in visible units. A selection
+    // can still depend on its original panel's convention elsewhere.
+    for j, shared in cx {
+      if shared {
+        tx[j] = data.steps_x[j]
+      }
+    }
+    for j, shared in cy {
+      if shared {
+        ty[j] = data.steps_y[j]
+      }
+    }
+    (
+      x,
+      y,
+      common_basis(reference.base_x, reference.xs, cx),
+      common_basis(reference.base_y, reference.ys, cy),
+      tx,
+      ty,
+    )
+  }
   let xscale = dx[unit].copy()
   let yscale = dy[unit].copy()
   let xmin = xscale.copy()
@@ -293,11 +370,6 @@ fn scale_panel(
         return Err(Invalid("column dynamic range exceeds 1e6"))
       }
     }
-  }
-  let (sx, sy) = if common {
-    (data.steps_x, data.steps_y)
-  } else {
-    measurement_steps(dx, dy)
   }
   let indices = undominated(rx, ry)
   let (x0, x) = normalize_columns(

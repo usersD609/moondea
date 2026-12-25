@@ -65,5 +65,7 @@ pub fn additive(
   if !finite(gain) || (gain - expected).abs() > 1.0e-6 * (1.0 + gain.abs()) {
     return Err(Numerical("additive objective mismatch"))
   }
-  Ok({ unit: data.labels[unit], normalized_gain: gain.max(0.0), target, })
+  // Keep the projection as an independent check, not the reported optimum:
+  // cancellation after rounding the peer weights can create or erase a gain.
+  Ok({ unit: data.labels[unit], normalized_gain: expected, target, })
 }

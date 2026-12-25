@@ -12,7 +12,8 @@ pub fn pool_periods(
   let x = []
   let y = []
   let base = periods[start]
-  let mut shared_units = true
+  let cx = Array::make(base.input_count(), true)
+  let cy = Array::make(base.output_count(), true)
   let base_x = []
   let base_y = []
   for t in start..<end {
@@ -23,8 +24,11 @@ pub fn pool_periods(
     if names.length() + periods[t].size() > 128 {
       return Err(Invalid("pooled reference exceeds 128 rows"))
     }
-    if !base.same_conversion(periods[t]) {
-      shared_units = false
+    for j, u in periods[t].units_x {
+      cx[j] = cx[j] && u == base.units_x[j]
+    }
+    for j, u in periods[t].units_y {
+      cy[j] = cy[j] && u == base.units_y[j]
     }
     for i in 0..<periods[t].size() {
       base_x.push(periods[t].base_x[i])
@@ -44,23 +48,35 @@ pub fn pool_periods(
     }
   }
   Dataset::new(names, x, y).map(fn(pool) {
-    if shared_units {
-      let (steps_x, steps_y) = if end == start + 1 {
-        (base.steps_x, base.steps_y)
-      } else {
-        measurement_steps(base_x, base_y)
-      }
-      {
-        ..pool,
-        base_x,
-        base_y,
-        steps_x,
-        steps_y,
-        units_x: base.units_x,
-        units_y: base.units_y,
-      }
+    let originals_x = common_basis(base_x, pool.xs, cx)
+    let originals_y = common_basis(base_y, pool.ys, cy)
+    let (steps_x, steps_y) = if end == start + 1 {
+      (base.steps_x, base.steps_y)
     } else {
-      pool
+      measurement_steps(originals_x, originals_y)
+    }
+    // A column with different period conversions starts a new history at
+    // its visible values. Other columns retain their exact products.
+    {
+      ..pool,
+      base_x: originals_x,
+      base_y: originals_y,
+      steps_x,
+      steps_y,
+      units_x: base.units_x.mapi(fn(j, u) {
+        if cx[j] {
+          u
+        } else {
+          unit_scale(1.0)
+        }
+      }),
+      units_y: base.units_y.mapi(fn(j, u) {
+        if cy[j] {
+          u
+        } else {
+          unit_scale(1.0)
+        }
+      }),
     }
   })
 }

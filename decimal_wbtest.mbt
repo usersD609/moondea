@@ -104,3 +104,33 @@ test "a whole column multiplied by a decimal unit survives a JSON round trip" {
     near(summary.rows[2].score, 0.5)
   }
 }
+
+///|
+test "rational optima round once to nearest binary64 including halfway and carry" {
+  let one = precise(1.0)
+  let half = one.div(precise(9007199254740992.0))
+  let ratio = precise(5.0).div(precise(3.0))
+  assert_eq(ratio.value(), 5.0 / 3.0)
+  assert_eq(ratio.neg().value(), -5.0 / 3.0)
+  assert_eq(one.add(half).value(), 1.0)
+  assert_eq(one.add(half.mul(precise(3.0))).value(), 1.0000000000000004)
+  assert_eq(precise(2.0).sub(half).value(), 2.0)
+  let tiny = precise(1L.reinterpret_as_double())
+  assert_eq(one.add(half).add(tiny).value(), 1.0000000000000002)
+  assert_eq(one.add(half).sub(tiny).value(), 1.0)
+  assert_eq(tiny.div(precise(2.0)).value(), 0.0)
+  assert_eq(tiny.mul(precise(1.5)).value().reinterpret_as_int64(), 2L)
+  let largest = precise(0x7fefffffffffffffL.reinterpret_as_double())
+  assert_eq(largest.value().reinterpret_as_int64(), 0x7fefffffffffffffL)
+  assert_true(largest.mul(precise(2.0)).value().is_inf())
+}
+
+///|
+test "public factors and intensities expose correctly rounded ratios" {
+  let row = Dataset::new(["T"], [[3.0]], [[5.0]]).unwrap()
+  let peer = Dataset::new(["P"], [[5.0]], [[3.0]]).unwrap()
+  assert_eq(input_radial(row, 0, peer, CRS).unwrap().weights, [5.0 / 3.0])
+  assert_eq(output_radial(peer, 0, row, CRS).unwrap().weights, [5.0 / 3.0])
+  let same = Dataset::new(["S"], [[5.0]], [[5.0]]).unwrap()
+  assert_eq(radial_refined(row, 0, same, VRS).unwrap().factor, 5.0 / 3.0)
+}

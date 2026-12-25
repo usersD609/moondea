@@ -155,3 +155,49 @@ test "unit conversions round halfway to even, carry and retain long products" {
   assert_eq(chain.inputs(), [[1.0000000000000036]])
   assert_eq(chain.outputs(), chain.inputs())
 }
+
+///|
+test "a changed output conversion cannot disturb common input units" {
+  // In original units T=(5,2) is exactly the midpoint. Rounding 3*0.1
+  // and 7*0.1 independently would put that midpoint strictly above 0.5.
+  let d = Dataset::new(["A", "B", "T"], [[3.0, 3.0], [7.0, 1.0], [5.0, 2.0]], [
+    [1.0],
+    [1.0],
+    [1.0],
+  ]).unwrap()
+  let t = d.select([2]).unwrap().rescale([0.1, 1.0], [1.0]).unwrap()
+  let refs = d.select([0, 1]).unwrap().rescale([0.1, 1.0], [2.0]).unwrap()
+  let result = radial_refined(t, 0, refs, VRS, output=true).unwrap()
+  assert_eq(result.weights, [0.5, 0.5])
+  assert_eq(result.factor, 2.0)
+  assert_eq(additive(t, 0, refs, VRS).unwrap().normalized_gain, 1.0)
+  assert_eq(
+    directional(t, 0, refs, VRS, [0.0, 0.0], [1.0]).unwrap().distance,
+    1.0,
+  )
+  let w = rolling_windows([refs, t], 2, VRS, output=true).unwrap()
+  assert_eq(w[1].results[0].unwrap().factor, 2.0)
+  let pooled = pool_periods([refs, t], 0, 2).unwrap()
+  assert_eq(output_radial(pooled, 2, pooled, VRS).unwrap().factor, 2.0)
+  assert_eq(pooled.outputs(), [[2.0], [2.0], [1.0]])
+}
+
+///|
+test "a different factor in one output leaves other output conversions intact" {
+  let d = Dataset::new(["A", "B", "T"], [[1.0], [1.0], [2.0]], [
+    [2.0, 3.0],
+    [4.0, 0.5],
+    [3.0, 2.0],
+  ]).unwrap()
+  // Both peers and target share the first conversion. In the second
+  // column only B is doubled, making the midpoint feasible.
+  let a = d.select([0]).unwrap().rescale([1.0], [0.1, 1.0]).unwrap()
+  let b = d.select([1]).unwrap().rescale([1.0], [0.1, 2.0]).unwrap()
+  let t = d.select([2]).unwrap().rescale([1.0], [0.1, 1.0]).unwrap()
+  let p = pool_periods([a, b], 0, 2).unwrap()
+  assert_eq(p.outputs()[1][1], 1.0)
+  let r = radial_refined(t, 0, p, VRS).unwrap()
+  assert_eq(r.factor, 0.5)
+  assert_eq(r.weights, [0.5, 0.5])
+  assert_eq(additive(t, 0, p, VRS).unwrap().normalized_gain, 0.5)
+}

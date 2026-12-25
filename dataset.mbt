@@ -163,8 +163,23 @@ pub fn Dataset::select(
 pub extend DeaError with @debug.Debug::{to_repr}
 
 ///|
-// Only remove a conversion shared by both panels. Independently supplied
-// panels with different conversions must be compared in their visible units.
+// Fast path when every column has the same conversion in both panels.
 fn Dataset::same_conversion(self : Dataset, other : Dataset) -> Bool {
   self.units_x == other.units_x && self.units_y == other.units_y
+}
+
+///|
+// Units cancel separately in each constraint. Reverting a whole panel to
+// rounded values because one unrelated column differs can remove a face.
+fn common_basis(
+  original : Array[Array[Double]],
+  visible : Array[Array[Double]],
+  shared : Array[Bool],
+) -> Array[Array[Double]] {
+  if shared.all(fn(v) { v }) {
+    return original
+  }
+  visible.mapi(fn(i, row) {
+    row.mapi(fn(j, v) { if shared[j] { original[i][j] } else { v } })
+  })
 }

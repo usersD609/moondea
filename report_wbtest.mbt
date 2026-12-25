@@ -75,3 +75,33 @@ test "competition rank preserves near-tie evaluation order and actual extrema" {
     assert_eq(summary.minimum, Some(0.5))
   }
 }
+
+///|
+test "summary mean stays inside observed scores and is independent of summation order" {
+  let d = Dataset::new(["A", "B", "C"], [[10.0], [10.0], [10.0]], [
+    [1.0],
+    [1.0],
+    [1.0],
+  ]).unwrap()
+  let peer = Dataset::new(["P"], [[1.0]], [[1.0]]).unwrap()
+  for output in [false, true] {
+    let results = evaluate(d, peer, CRS, output~)
+    results.push(Err(Infeasible))
+    let uniform = summarize(results, output~).unwrap()
+    assert_eq(uniform.mean, Some(0.1))
+    assert_eq(uniform.minimum, uniform.mean)
+    assert_eq(uniform.maximum, uniform.mean)
+    assert_eq(uniform.failures, 1)
+  }
+  let high = Dataset::new(["H"], [[1.0e5]], [[1.0]]).unwrap()
+  let low = Dataset::new(["L"], [[1.0]], [[1.0e4]]).unwrap()
+  let large = input_crs(low, 0, high)
+  let small = input_crs(high, 0, low)
+  let many = Array::make(127, small)
+  many.push(large)
+  let a = summarize(many).unwrap()
+  assert_eq(a.mean, Some(1000000000.0000001 / 128.0))
+  many[0] = large
+  many[127] = small
+  assert_eq(summarize(many).unwrap().mean, a.mean)
+}
