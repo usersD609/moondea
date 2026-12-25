@@ -174,3 +174,57 @@ test "products from two different units cannot erase a strict input gap" {
   let target = Dataset::new(["T"], [[smaller, 1.0]], [[1.0]]).unwrap()
   assert_true(output_radial(target, 0, peers, VRS) is Err(Infeasible))
 }
+
+///|
+test "splitting a converted panel across independent tables keeps external projections" {
+  for f in [0.1, 0.0001, 1.0e-9] {
+    let row = Dataset::new(["C"], [[2.0 * f, 2.0]], [[1.0]]).unwrap()
+    let dual = Dataset::new(["C"], [[2.0]], [[2.0 * f, 2.0]]).unwrap()
+    for b in [3.0, 0.5] {
+      let peers = Dataset::new(
+        ["A", "B", "D"],
+        [[f, 3.0], [3.0 * f, 1.0], [21.112345678901234 * f, b]],
+        [[2.0], [2.0], [0.5]],
+      ).unwrap()
+      for sample in [peers.select([0, 1]).unwrap(), peers] {
+        let r = output_radial(row, 0, sample, VRS).unwrap()
+        assert_eq(r.factor, 2.0)
+        assert_eq(r.weights[0], 0.5)
+        assert_eq(r.weights[1], 0.5)
+        near(additive(row, 0, sample, VRS).unwrap().normalized_gain, 1.0)
+      }
+      let outputs = Dataset::new(["A", "B"], [[1.0], [1.0]], [
+        [f, 3.0],
+        [3.0 * f, 1.0],
+      ]).unwrap()
+      near(radial_refined(dual, 0, outputs, VRS).unwrap().factor, 0.5)
+    }
+  }
+}
+
+///|
+test "adjacent mixed spellings in split tables keep both binding constraints" {
+  // Half of B, half of A. D is not an interchangeable B.
+  let f = 0.1
+  let mid = 3.0 * f
+  for (b, neighbor) in [(mid, 0.3), (0.3, mid)] {
+    let row = Dataset::new(["T"], [[0.2, 2.0]], [[1.0]]).unwrap()
+    let peers = Dataset::new(
+      ["A", "B", "D"],
+      [[f, 3.0], [b, 1.0], [neighbor, 1.5]],
+      [[2.0], [2.0], [0.5]],
+    ).unwrap()
+    let r = radial_refined(row, 0, peers, VRS, output=true).unwrap()
+    assert_eq(r.factor, 2.0)
+    assert_eq(r.weights, [0.5, 0.5, 0.0])
+    let t = Dataset::new(["T"], [[2.0]], [[0.2, 2.0]]).unwrap()
+    let dual = Dataset::new(["A", "B", "D"], [[1.0], [1.0], [3.0]], [
+      [f, 3.0],
+      [b, 1.0],
+      [neighbor, 0.5],
+    ]).unwrap()
+    let q = radial_refined(t, 0, dual, VRS).unwrap()
+    assert_eq(q.factor, 0.5)
+    assert_eq(q.weights, [0.5, 0.5, 0.0])
+  }
+}

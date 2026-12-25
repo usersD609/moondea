@@ -15,6 +15,8 @@ struct Dataset {
   ys : Array[Array[Double]]
   base_x : Array[Array[Double]]
   base_y : Array[Array[Double]]
+  steps_x : Array[Double?]
+  steps_y : Array[Double?]
   units_x : Array[UnitScale]
   units_y : Array[UnitScale]
 }
@@ -80,12 +82,15 @@ pub fn Dataset::new(
   }
   let xs = copy_matrix(inputs)
   let ys = copy_matrix(outputs)
+  let (steps_x, steps_y) = measurement_steps(xs, ys)
   Ok({
     labels: names.copy(),
     xs,
     ys,
     base_x: xs,
     base_y: ys,
+    steps_x,
+    steps_y,
     units_x: Array::make(m, unit_scale(1.0)),
     units_y: Array::make(s, unit_scale(1.0)),
   })
@@ -146,6 +151,8 @@ pub fn Dataset::select(
       ..selected,
       base_x: indices.map(fn(i) { self.base_x[i] }),
       base_y: indices.map(fn(i) { self.base_y[i] }),
+      steps_x: self.steps_x,
+      steps_y: self.steps_y,
       units_x: self.units_x,
       units_y: self.units_y,
     }

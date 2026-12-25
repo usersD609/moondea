@@ -152,7 +152,15 @@ pub fn Dataset::rescale(
     row.mapi(fn(j, v) { units_y[j].times(v).measurement() })
   })
   Dataset::new(self.labels, x, y).map(fn(converted) {
-    { ..converted, base_x: self.base_x, base_y: self.base_y, units_x, units_y, }
+    {
+      ..converted,
+      base_x: self.base_x,
+      base_y: self.base_y,
+      steps_x: self.steps_x,
+      steps_y: self.steps_y,
+      units_x,
+      units_y,
+    }
   })
 }
 

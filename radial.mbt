@@ -100,60 +100,133 @@ fn undominated(
 }
 
 ///|
-// A multiplication encoding needs a real unit observation and at least two
-// distinct positive multiples beyond it. Searching arbitrary finer grids
-// would also explain a one-ULP perturbation as an exact integer product.
-fn product_scales(values : Array[Double]) -> Array[Double] {
-  let scales = []
-  for s = 10.0; s <= 1.0e9; s = s * 10.0 {
-    let step = 1.0 / s
-    if !values.contains(step) {
-      continue
-    }
-    let mut first = 0.0
-    for x in values {
-      if x > step && (x * s).round() * step == x {
-        if first != 0.0 && first != x {
-          scales.push(s)
-          break
-        }
-        first = x
-      }
-    }
-  }
-  scales
+// Dominated rows cannot overrule the convention of a panel's frontier.
+fn measurement_steps(
+  xs : Array[Array[Double]],
+  ys : Array[Array[Double]],
+) -> (Array[Double?], Array[Double?]) {
+  let active = undominated(xs, ys)
+  (
+    panel_steps(active.map(fn(i) { xs[i] })),
+    panel_steps(active.map(fn(i) { ys[i] })),
+  )
 }
 
 ///|
-fn column_measurement(
-  x : Double,
-  scales : Array[Double],
-  observed : Array[Double],
-) -> Precise {
-  // A real unit and the column spread bound keep these ticks <= 10^6.
-  // Don't reinterpret an off-grid value or collapse distinct observations.
-  for s in scales {
-    let ticks = (x * s).round()
-    if ticks * (1.0 / s) == x {
-      let canonical = ticks / s
-      if canonical != x && !observed.contains(canonical) {
-        // Two units can round products to opposite sides of the same
-        // decimal. Neither reading then uniquely encodes that decimal.
-        for other in scales {
-          let count = (canonical * other).round()
-          if count / other == canonical {
-            let candidate = count * (1.0 / other)
-            if candidate != x && observed.contains(candidate) {
-              return decimal_measurement(x)
-            }
+// Preserve the established convention across reference-set changes.
+// Separately constructed, incomplete panels are handled by split_step.
+// Require an actual unit, two distinct larger multiples and an observation
+// distinguishable from division. Ambiguous panels use decimal semantics.
+fn panel_steps(panel : Array[Array[Double]]) -> Array[Double?] {
+  Array::makei(panel[0].length(), fn(j) {
+    let column = panel.map(fn(row) { row[j] })
+    for scale = 10.0; scale <= 1.0e9; scale = scale * 10.0 {
+      let step = 1.0 / scale
+      if !column.contains(step) {
+        continue
+      }
+      let mut first = 0.0
+      let mut distinct = false
+      let mut witness = false
+      for x in column {
+        let ticks = (x * scale).round()
+        if ticks > 1.0e6 || x <= step {
+          continue
+        }
+        let decimal = ticks / scale == x
+        let product = ticks * step == x
+        if decimal && !product {
+          return None
+        }
+        if product {
+          if first != 0.0 && first != x {
+            distinct = true
+          }
+          first = x
+          if !decimal {
+            witness = true
           }
         }
-        return precise(ticks).div(precise(s))
       }
-      break
+      if witness && distinct {
+        return Some(step)
+      }
+    }
+    None
+  })
+}
+
+///|
+// The exact dyadic product, unlike ticks/scale, is inside this value's
+// rounding interval. An adjacent decimal cannot acquire its coefficient.
+fn column_measurement(x : Double, unit : Double?) -> Precise {
+  if unit is Some(step) {
+    let ticks = (x / step).round()
+    if ticks <= 1.0e6 && ticks * step == x {
+      return precise(ticks).mul(precise(step))
     }
   }
   decimal_measurement(x)
+}
+
+///|
+// Separately constructed tables may each contain too few observations to
+// establish a unit. Never override an established evaluation convention.
+// In a split column require the target itself and at least two distinct
+// peers to reproduce a single explicit unit, including a product witness.
+fn split_step(
+  target : Double,
+  peers : Array[Array[Double]],
+  j : Int32,
+  input : Bool,
+) -> Double? {
+  for scale = 10.0; scale <= 1.0e9; scale = scale * 10.0 {
+    let step = 1.0 / scale
+    let nt = (target * scale).round()
+    if nt > 1.0e6 || nt * step != target {
+      continue
+    }
+    let mut anchor = target == step
+    let mut other = 0.0
+    let mut distinct = false
+    let mut witness = nt / scale != target
+    let mut mixed = false
+    for row in peers {
+      let x = row[j]
+      let n = (x * scale).round()
+      if n > 1.0e6 || n * step != x {
+        if n / scale == x {
+          mixed = true
+        }
+        continue
+      }
+      if x == step {
+        anchor = true
+      }
+      if x != target {
+        if other != 0.0 && other != x {
+          distinct = true
+        }
+        other = x
+      }
+      if n / scale != x {
+        witness = true
+      }
+    }
+    if anchor && distinct && witness {
+      // Both encodings may be present at adjacent readings. When the
+      // target admits both, anchor the more demanding encoding: higher
+      // input or lower output. Keep the other reading strictly distinct.
+      if mixed && nt / scale == target {
+        let rounded_up = precise(step).compare(decimal_measurement(step)) > 0
+        if rounded_up != input {
+          return None
+        }
+      }
+      return Some(step)
+    }
+  }
+  None
 }
 
 ///|
@@ -161,20 +234,20 @@ fn normalize_columns(
   row : Array[Double],
   peers : Array[Array[Double]],
   maxima : Array[Double],
+  steps : Array[Double?],
+  input : Bool,
 ) -> (Array[Precise], Array[Array[Precise]]) {
   let target = []
   let matrix : Array[Array[Precise]] = Array::makei(peers.length(), fn(_) { [] })
   for j, high in maxima {
-    let evidence = peers.map(fn(peer) { peer[j] })
-    evidence.push(row[j])
-    let scales = product_scales(evidence)
     let divisor = precise(binary_scale(high))
-    let lift = fn(x : Double) {
-      column_measurement(x, scales, evidence).div(divisor)
+    let step = match steps[j] {
+      Some(_) => steps[j]
+      None => split_step(row[j], peers, j, input)
     }
-    target.push(lift(row[j]))
+    target.push(column_measurement(row[j], step).div(divisor))
     for i, peer in peers {
-      matrix[i].push(lift(peer[j]))
+      matrix[i].push(column_measurement(peer[j], step).div(divisor))
     }
   }
   (target, matrix)
@@ -221,16 +294,25 @@ fn scale_panel(
       }
     }
   }
+  let (sx, sy) = if common {
+    (data.steps_x, data.steps_y)
+  } else {
+    measurement_steps(dx, dy)
+  }
   let indices = undominated(rx, ry)
   let (x0, x) = normalize_columns(
     dx[unit],
     indices.map(fn(i) { rx[i] }),
     xscale,
+    sx,
+    true,
   )
   let (y0, y) = normalize_columns(
     dy[unit],
     indices.map(fn(i) { ry[i] }),
     yscale,
+    sy,
+    false,
   )
   Ok({ indices, x, y, x0, y0, relative_x0, relative_y0, })
 }

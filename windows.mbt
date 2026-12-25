@@ -45,7 +45,20 @@ pub fn pool_periods(
   }
   Dataset::new(names, x, y).map(fn(pool) {
     if shared_units {
-      { ..pool, base_x, base_y, units_x: base.units_x, units_y: base.units_y, }
+      let (steps_x, steps_y) = if end == start + 1 {
+        (base.steps_x, base.steps_y)
+      } else {
+        measurement_steps(base_x, base_y)
+      }
+      {
+        ..pool,
+        base_x,
+        base_y,
+        steps_x,
+        steps_y,
+        units_x: base.units_x,
+        units_y: base.units_y,
+      }
     } else {
       pool
     }
