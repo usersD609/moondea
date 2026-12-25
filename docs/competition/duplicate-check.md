@@ -44,3 +44,9 @@ GitHub repository/code `per_page=100`，语言 MoonBit：DataEnvelopmentAnalysis
 ## 发布前反向复核
 
 2026-11-11 实施后再次执行扩大限额的 DEA、frontier、efficiency、envelopment MoonCakes 检索；GitHub code 对 envelopment、Malmquist、radial_efficiency、data envelopment、peer_weights 再查。精确查询返回0、incomplete_results=false；未发现新增直接替代。含空格/引号的首次命令被CLI参数解析拒绝，改为URL编码查询后实际成功，不把失败当零结果。已交付三个场景及四类模型独立对照；结论仍仅适用于记录范围，非绝对唯一性或官方审核。
+
+## 0.1.6 发布复核
+
+再次在 MoonCakes 检索 `data envelopment`、`数据包络`、`Malmquist`、`efficiency frontier`、`DEA`、`linear program` 等词。`数据包络` 和 `Malmquist` 均只返回本项目。比对 `Freon793/moonopt`、`moonbitstack/moonopt`、`Quietcatalpa/osqp`、`niceworkkiimm-ai/moon_osqp`、`moonbitstack/moonvec`、`zploc/loci` 的发布包、接口及文档：前四项是通用优化组件，其余为数组计算或其他领域，未发现可直接提供本项目同伴投影、效率排名和跨期诊断的工作流。
+
+另查 GitHub 仓库、代码和 MoonBit 资源索引。GitHub 对本项目自身的部分精确查询也未命中，不能用零结果证明不存在替代；MoonCakes 宽泛词每次最多查看 100 项。上述结论只适用于本次可见样本。

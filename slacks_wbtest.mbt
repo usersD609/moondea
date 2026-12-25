@@ -76,3 +76,23 @@ test "nonfinite mutable result slacks cannot certify strong efficiency" {
   )
   assert_true(strongly_efficient(d, 0, r).unwrap())
 }
+
+///|
+test "strong efficiency rejects raw, foreign and mutated refinement evidence" {
+  let d = Dataset::new(["weak", "peer"], [[1.0, 2.0], [1.0, 1.0]], [
+    [1.0],
+    [1.0],
+  ]).unwrap()
+  let other = Dataset::new(["weak", "peer"], [[1.0, 2.0], [2.0, 2.0]], [
+    [1.0],
+    [1.0],
+  ]).unwrap()
+  let raw = input_radial(d, 0, d, VRS).unwrap()
+  assert_true(strongly_efficient(d, 0, raw) is Err(Invalid(_)))
+  let stale = radial_refined(other, 0, other, VRS).unwrap()
+  assert_true(strongly_efficient(d, 0, stale) is Err(Invalid(_)))
+  let r = radial_refined(d, 0, d, VRS).unwrap()
+  assert_eq(strongly_efficient(d, 0, r).unwrap(), false)
+  r.input_slacks[1] = 0.0
+  assert_true(strongly_efficient(d, 0, r) is Err(Invalid(_)))
+}

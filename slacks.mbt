@@ -27,6 +27,16 @@ pub fn strongly_efficient(
     tolerance > 0.01 {
     return Err(Invalid("invalid diagnostic index or tolerance"))
   }
+  guard result.refinement is Some(proof) else {
+    return Err(Invalid("strong efficiency requires a refined radial result"))
+  }
+  if !physical_equal(proof.source, data.labels) ||
+    proof.row != unit ||
+    proof.factor != result.factor ||
+    proof.sx != result.input_slacks ||
+    proof.sy != result.output_slacks {
+    return Err(Invalid("refinement belongs to another panel or was changed"))
+  }
   if result.unit != data.labels[unit] ||
     result.input_slacks.length() != data.input_count() ||
     result.output_slacks.length() != data.output_count() {

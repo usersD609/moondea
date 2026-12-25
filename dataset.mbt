@@ -9,10 +9,14 @@ pub(all) enum DeaError {
 }
 
 ///|
-pub struct Dataset {
-  priv labels : Array[String]
-  priv xs : Array[Array[Double]]
-  priv ys : Array[Array[Double]]
+struct Dataset {
+  labels : Array[String]
+  xs : Array[Array[Double]]
+  ys : Array[Array[Double]]
+  base_x : Array[Array[Double]]
+  base_y : Array[Array[Double]]
+  units_x : Array[Double]
+  units_y : Array[Double]
 }
 
 ///|
@@ -23,6 +27,19 @@ fn finite(x : Double) -> Bool {
 ///|
 fn copy_matrix(a : Array[Array[Double]]) -> Array[Array[Double]] {
   a.map(fn(row) { row.copy() })
+}
+
+///|
+fn valid_name(name : String) -> Bool {
+  if name.length() > 128 {
+    return false
+  }
+  for ch in name {
+    if !ch.is_whitespace() {
+      return true
+    }
+  }
+  false
 }
 
 ///|
@@ -42,7 +59,7 @@ pub fn Dataset::new(
     return Err(Invalid("expected 1..16 inputs and outputs"))
   }
   for i in 0..<n {
-    if names[i].length() == 0 || names[i].length() > 128 {
+    if !valid_name(names[i]) {
       return Err(Invalid("invalid unit name"))
     }
     for j in 0..<i {
@@ -61,10 +78,16 @@ pub fn Dataset::new(
       }
     }
   }
+  let xs = copy_matrix(inputs)
+  let ys = copy_matrix(outputs)
   Ok({
     labels: names.copy(),
-    xs: copy_matrix(inputs),
-    ys: copy_matrix(outputs),
+    xs,
+    ys,
+    base_x: xs,
+    base_y: ys,
+    units_x: Array::make(m, 1.0),
+    units_y: Array::make(s, 1.0),
   })
 }
 
@@ -118,8 +141,23 @@ pub fn Dataset::select(
     xs.push(self.xs[i])
     ys.push(self.ys[i])
   }
-  Dataset::new(names, xs, ys)
+  Dataset::new(names, xs, ys).map(fn(selected) {
+    {
+      ..selected,
+      base_x: indices.map(fn(i) { self.base_x[i] }),
+      base_y: indices.map(fn(i) { self.base_y[i] }),
+      units_x: self.units_x,
+      units_y: self.units_y,
+    }
+  })
 }
 
 ///|
 pub extend DeaError with @debug.Debug::{to_repr}
+
+///|
+// Only remove a conversion shared by both panels. Independently supplied
+// panels with different conversions must be compared in their visible units.
+fn Dataset::same_conversion(self : Dataset, other : Dataset) -> Bool {
+  self.units_x == other.units_x && self.units_y == other.units_y
+}

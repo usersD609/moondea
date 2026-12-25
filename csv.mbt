@@ -1,8 +1,8 @@
 ///|
-pub struct PanelTable {
-  priv panel : Dataset
-  priv input_headers : Array[String]
-  priv output_headers : Array[String]
+struct PanelTable {
+  panel : Dataset
+  input_headers : Array[String]
+  output_headers : Array[String]
 }
 
 ///|
@@ -18,7 +18,7 @@ pub fn PanelTable::new(
   let seen : Array[String] = []
   for headers in [inputs, outputs] {
     for name in headers {
-      if name.length() == 0 || name.length() > 128 || name.trim().is_empty() {
+      if !valid_name(name) {
         return Err(Invalid("invalid variable name"))
       }
       for old in seen {
@@ -134,18 +134,10 @@ fn numeric_cell(text : String) -> Result[Double, DeaError] {
   if trimmed.length() == 0 || trimmed[0] == '[' || trimmed[0] == '{' {
     return Err(Invalid("CSV numeric cell is not a number"))
   }
-  let value = @json.parse(trimmed) catch {
+  let value = @json.parse(trimmed, preserve_number_repr=true) catch {
     _ => return Err(Invalid("invalid decimal CSV number"))
   }
-  match value {
-    Number(x, ..) =>
-      if finite(x) {
-        Ok(x)
-      } else {
-        Err(Invalid("nonfinite CSV number"))
-      }
-    _ => Err(Invalid("CSV numeric cell is not a number"))
-  }
+  measurement(value)
 }
 
 ///|

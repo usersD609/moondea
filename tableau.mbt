@@ -2,6 +2,7 @@
 priv struct LinearSolution {
   values : Array[Double]
   objective : Double
+  slack_objective : Double
   iterations : Int32
 }
 
@@ -94,14 +95,15 @@ fn Tableau::pivot(
 ///|
 fn Tableau::reduced_cost(
   self : Tableau,
-  costs : Array[Double],
+  costs : Array[Precise],
   column : Int32,
 ) -> Precise {
-  let mut reduced = precise(costs[column])
+  let mut reduced = costs[column]
   for i in 0..<self.rows.length() {
-    reduced = reduced.sub(
-      precise(costs[self.basis[i]]).mul(self.rows[i][column]),
-    )
+    let cost = costs[self.basis[i]]
+    if cost.sign() != 0 {
+      reduced = reduced.sub(cost.mul(self.rows[i][column]))
+    }
   }
   reduced
 }
@@ -109,10 +111,10 @@ fn Tableau::reduced_cost(
 ///|
 fn Tableau::optimize(
   self : Tableau,
-  costs : Array[Double],
+  costs : Array[Precise],
   allowed : Int32,
   budget : Int32,
-  primary? : Array[Double],
+  primary? : Array[Precise],
 ) -> Result[Unit, DeaError] {
   while true {
     // Bland's first improving column and basis-index tie break avoid cycling.
@@ -171,7 +173,7 @@ fn solve_linear(
   b : Array[Double],
   c : Array[Double],
   budget : Int32,
-  slack_weights~ : Array[Double] = [],
+  slack_weights~ : Array[Precise] = [],
 ) -> Result[LinearSolution, DeaError] {
   let n = c.length()
   if n == 0 ||
@@ -205,9 +207,9 @@ fn solve_linear(
     }
   }
   let t = Tableau::new(a, b, n)
-  let phase_one = Array::make(t.columns, 0.0)
+  let phase_one = Array::make(t.columns, precise(0.0))
   for j in t.artificial_start..<t.columns {
-    phase_one[j] = -1.0
+    phase_one[j] = precise(-1.0)
   }
   match t.optimize(phase_one, t.artificial_start, budget) {
     Err(e) => return Err(e)
@@ -244,18 +246,18 @@ fn solve_linear(
       }
     }
   }
-  let costs = Array::make(t.columns, 0.0)
+  let costs = Array::make(t.columns, precise(0.0))
   for j in 0..<n {
-    costs[j] = c[j]
+    costs[j] = precise(c[j])
   }
   match t.optimize(costs, t.artificial_start, budget) {
     Err(e) => return Err(e)
     Ok(_) => ()
   }
-  let secondary = Array::make(t.columns, 0.0)
+  let secondary = Array::make(t.columns, precise(0.0))
   if !slack_weights.is_empty() {
     for i, weight in slack_weights {
-      if !finite(weight) || weight <= 0.0 {
+      if !weight.valid() || weight.sign() <= 0 {
         return Err(Numerical("invalid slack weight"))
       }
       secondary[n + i] = weight
@@ -306,5 +308,20 @@ fn solve_linear(
       return Err(Numerical("original constraint residual"))
     }
   }
-  Ok({ values, objective, iterations: t.iterations, })
+  // Independently read the weighted slacks from the terminal basis rather
+  // than trusting a subtraction of nearly equal projected measurements.
+  let mut slack_objective = 0.0
+  if !slack_weights.is_empty() {
+    let mut total = precise(0.0)
+    for i, column in t.basis {
+      if secondary[column].sign() != 0 {
+        total = total.add(secondary[column].mul(t.rhs[i]))
+      }
+    }
+    slack_objective = total.value()
+    if !finite(slack_objective) {
+      return Err(Numerical("nonfinite slack objective"))
+    }
+  }
+  Ok({ values, objective, slack_objective, iterations: t.iterations, })
 }

@@ -154,3 +154,11 @@ fn Precise::mul(self : Precise, other : Precise) -> Precise {
 fn Precise::div(self : Precise, other : Precise) -> Precise {
   self.mul(rational(other.denominator, other.numerator))
 }
+
+///|
+// Invert the positive scaled measurement *after* lifting it to a rational.
+// Rounding 1/x first can reverse the order of two almost equal slack sums.
+fn slack_weight(x : Double) -> Precise {
+  let p = precise(x)
+  { numerator: p.denominator, denominator: p.numerator, }
+}

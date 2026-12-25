@@ -30,16 +30,15 @@ pub fn additive(
     b.push(-p.y0[j])
   }
   returns_constraints(a, b, n, n, returns)
-  let c = Array::make(n, 0.0)
-  for i in 0..<n {
-    for j in 0..<data.input_count() {
-      c[i] = c[i] - p.x[i][j] / p.x0[j]
-    }
-    for j in 0..<data.output_count() {
-      c[i] = c[i] + p.y[i][j] / p.y0[j]
-    }
+  // A combined Double cost per peer can erase a small improvement when
+  // output gains are large. Optimize the actual row slacks instead. A zero
+  // primary objective makes the entire feasible set available to this phase.
+  let slack_weights = p.x0.map(slack_weight)
+  for y in p.y0 {
+    slack_weights.push(slack_weight(y))
   }
-  let sol = match solve_linear(a, b, c, budget) {
+  let sol = match
+    solve_linear(a, b, Array::make(n, 0.0), budget, slack_weights~) {
     Ok(v) => v
     Err(e) => return Err(e)
   }
@@ -55,9 +54,7 @@ pub fn additive(
   for j in 0..<data.output_count() {
     gain = gain + target.output_slacks[j] / data.ys[unit][j]
   }
-  let expected = sol.objective +
-    data.input_count().to_double() -
-    data.output_count().to_double()
+  let expected = sol.slack_objective
   if !finite(gain) || (gain - expected).abs() > 1.0e-6 * (1.0 + gain.abs()) {
     return Err(Numerical("additive objective mismatch"))
   }

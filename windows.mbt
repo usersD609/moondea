@@ -12,6 +12,9 @@ pub fn pool_periods(
   let x = []
   let y = []
   let base = periods[start]
+  let mut shared_units = true
+  let base_x = []
+  let base_y = []
   for t in start..<end {
     match compatible(base, periods[t]) {
       Err(e) => return Err(e)
@@ -20,7 +23,12 @@ pub fn pool_periods(
     if names.length() + periods[t].size() > 128 {
       return Err(Invalid("pooled reference exceeds 128 rows"))
     }
+    if !base.same_conversion(periods[t]) {
+      shared_units = false
+    }
     for i in 0..<periods[t].size() {
+      base_x.push(periods[t].base_x[i])
+      base_y.push(periods[t].base_y[i])
       let prefix = "p\{t}:r\{i}:"
       let label = periods[t].labels[i]
       // The prefix alone uniquely identifies the source row. Do not truncate UTF-16.
@@ -35,7 +43,13 @@ pub fn pool_periods(
       y.push(periods[t].ys[i].copy())
     }
   }
-  Dataset::new(names, x, y)
+  Dataset::new(names, x, y).map(fn(pool) {
+    if shared_units {
+      { ..pool, base_x, base_y, units_x: base.units_x, units_y: base.units_y, }
+    } else {
+      pool
+    }
+  })
 }
 
 ///|

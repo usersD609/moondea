@@ -139,15 +139,16 @@ pub fn execute_request(text : String) -> Result[Json, DeaError] {
     Number(v, repr~) if v == 1.0 && exact_integer_token(repr) => ()
     _ => return Err(Invalid("unsupported request schema"))
   }
-  let data = match decode_table(obj["data"]) {
-    Ok(t) => t.dataset()
+  let table = match decode_table(obj["data"]) {
+    Ok(t) => t
     Err(e) => return Err(e)
   }
+  let data = table.dataset()
   let reference = match obj.get("reference") {
     None => data
     Some(v) =>
-      match decode_table(v) {
-        Ok(t) => t.dataset()
+      match comparable_panel(table, v) {
+        Ok(t) => t
         Err(e) => return Err(e)
       }
   }
@@ -201,15 +202,15 @@ pub fn execute_request(text : String) -> Result[Json, DeaError] {
         })
       })
     "directional" => {
-      let gx : Array[Double] = @json.from_json(
-        obj.get_or_default("gx", Json::null()),
-      ) catch {
-        _ => return Err(Invalid("gx must be numeric array"))
+      let gx = match
+        direction_components(obj.get_or_default("gx", Json::null())) {
+        Ok(v) => v
+        Err(e) => return Err(e)
       }
-      let gy : Array[Double] = @json.from_json(
-        obj.get_or_default("gy", Json::null()),
-      ) catch {
-        _ => return Err(Invalid("gy must be numeric array"))
+      let gy = match
+        direction_components(obj.get_or_default("gy", Json::null())) {
+        Ok(v) => v
+        Err(e) => return Err(e)
       }
       directional(data, unit, reference, returns, gx, gy, budget~).map(fn(v) {
         v.to_json()
@@ -233,8 +234,8 @@ pub fn execute_request(text : String) -> Result[Json, DeaError] {
       })
     "productivity" => {
       let after = match
-        decode_table(obj.get_or_default("after", Json::null())) {
-        Ok(t) => t.dataset()
+        comparable_panel(table, obj.get_or_default("after", Json::null())) {
+        Ok(t) => t
         Err(e) => return Err(e)
       }
       malmquist(data, after, unit, budget~).map(fn(v) { v.to_json() })
@@ -250,4 +251,51 @@ pub fn respond(text : String) -> String {
     Ok(v) => v.stringify()
     Err(e) => e.to_json().stringify()
   }
+}
+
+///|
+fn direction_components(value : Json) -> Result[Array[Double], DeaError] {
+  guard value is Array(items) else {
+    return Err(Invalid("expected direction array"))
+  }
+  if items.length() > 16 {
+    return Err(Invalid("direction dimension mismatch"))
+  }
+  let values = []
+  for item in items {
+    guard item is Number(v, repr~) && repr is Some(token) else {
+      return Err(Invalid("expected numeric direction"))
+    }
+    let d = decimal_shape(token)
+    if !d.zero &&
+      (
+        d.negative ||
+        d.order < -8 ||
+        d.order > 0 ||
+        (d.order == 0 && !d.power_of_ten) ||
+        v == 0.0
+      ) {
+      return Err(
+        Invalid("nonzero direction must lie in [1e-8,1] before scaling"),
+      )
+    }
+    values.push(v)
+  }
+  Ok(values)
+}
+
+///|
+fn comparable_panel(
+  base : PanelTable,
+  value : Json,
+) -> Result[Dataset, DeaError] {
+  let other = match decode_table(value) {
+    Ok(t) => t
+    Err(e) => return Err(e)
+  }
+  if base.input_headers != other.input_headers ||
+    base.output_headers != other.output_headers {
+    return Err(Invalid("input and output headers must match in name and order"))
+  }
+  Ok(other.dataset())
 }

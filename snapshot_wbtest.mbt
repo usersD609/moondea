@@ -43,3 +43,29 @@ test "snapshot schema validates the exact JSON number before decoding" {
   assert_true(read_json(snap("1.00000000000000001")) is Err(Invalid(_)))
   assert_true(read_json(snap("10e-1")) is Ok(_))
 }
+
+///|
+test "text measurements cannot round into the accepted decimal interval" {
+  let snap = fn(x : String, y : String) {
+    "{\"schema\":1,\"names\":[\"A\"],\"inputs\":[[\{x}]],\"outputs\":[[\{y}]],\"input_names\":[\"x\"],\"output_names\":[\"y\"]}"
+  }
+  for
+    token in [
+      "1000000000.00000000001", "9.999999999999999999999e-10", "1.000000000000000000001e9",
+    ] {
+    assert_true(read_json(snap(token, "1")) is Err(Invalid(_)))
+    assert_true(read_json(snap("1", token)) is Err(Invalid(_)))
+    let table = snap("1", token)
+    assert_true(
+      execute_request(
+        "{\"schema\":1,\"operation\":\"radial\",\"unit\":0,\"data\":\{table}}",
+      )
+      is Err(Invalid(_)),
+    )
+  }
+  assert_true(read_json(snap("0.1e10", "1000E-12")) is Ok(_))
+  assert_true(
+    read_json(snap("9.999999999999999999999e8", "1.000000000000000000001e-9"))
+    is Ok(_),
+  )
+}

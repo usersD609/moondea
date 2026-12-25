@@ -10,6 +10,13 @@ pub struct PanelDiagnostics {
 }
 
 ///|
+// Allow just two adjacent binary64 values at the 10^6 boundary for
+// conversion and division rounding. This is not a feasibility tolerance.
+fn spread_in_range(ratio : Double) -> Bool {
+  ratio <= (1.0e6.reinterpret_as_int64() + 2L).reinterpret_as_double()
+}
+
+///|
 fn column_spread(rows : Array[Array[Double]]) -> Array[Double] {
   let low = rows[0].copy()
   let high = rows[0].copy()
@@ -30,12 +37,12 @@ pub fn diagnose(data : Dataset) -> PanelDiagnostics {
     for j in 0..<i {
       let mut equal = true
       for k in 0..<data.input_count() {
-        if data.xs[i][k] != data.xs[j][k] {
+        if data.base_x[i][k] != data.base_x[j][k] {
           equal = false
         }
       }
       for k in 0..<data.output_count() {
-        if data.ys[i][k] != data.ys[j][k] {
+        if data.base_y[i][k] != data.base_y[j][k] {
           equal = false
         }
       }
@@ -44,12 +51,12 @@ pub fn diagnose(data : Dataset) -> PanelDiagnostics {
       }
     }
   }
-  let xs = column_spread(data.xs)
-  let ys = column_spread(data.ys)
+  let xs = column_spread(data.base_x)
+  let ys = column_spread(data.base_y)
   let mut within = true
   for row in [xs, ys] {
     for v in row {
-      if v > 1.0e6 {
+      if !spread_in_range(v) {
         within = false
       }
     }
@@ -83,9 +90,15 @@ pub fn Dataset::rescale(
       }
     }
   }
-  let x = self.xs.map(fn(row) { row.mapi(fn(j, v) { v * input_factors[j] }) })
-  let y = self.ys.map(fn(row) { row.mapi(fn(j, v) { v * output_factors[j] }) })
-  Dataset::new(self.labels, x, y)
+  // Recompute visible measurements from the first panel, never from a
+  // rounded intermediate. A common conversion cancels from each LP row.
+  let units_x = self.units_x.mapi(fn(j, v) { v * input_factors[j] })
+  let units_y = self.units_y.mapi(fn(j, v) { v * output_factors[j] })
+  let x = self.base_x.map(fn(row) { row.mapi(fn(j, v) { v * units_x[j] }) })
+  let y = self.base_y.map(fn(row) { row.mapi(fn(j, v) { v * units_y[j] }) })
+  Dataset::new(self.labels, x, y).map(fn(converted) {
+    { ..converted, base_x: self.base_x, base_y: self.base_y, units_x, units_y, }
+  })
 }
 
 ///|

@@ -20,3 +20,16 @@ test "direction fractions link input output and simultaneous distances" {
   assert_true(directional(d, 0, d, VRS, [2.0], [0.0]) is Err(_))
   assert_true(directional(d, 0, d, VRS, [], [1.0]) is Err(_))
 }
+
+///|
+test "scaled directions include the decimal threshold on both axes" {
+  let d = Dataset::new(["A", "B"], [[1.0], [3.0]], [[1.0], [3.0]]).unwrap()
+  let result = directional(d, 0, d, CRS, [3.0e-8], [3.0e-8]).unwrap()
+  near(result.distance, 0.0)
+  for v in [2.999999e-8, 1.0e-8] {
+    assert_true(directional(d, 0, d, CRS, [v], [1.0]) is Err(Invalid(_)))
+    assert_true(directional(d, 0, d, CRS, [1.0], [v]) is Err(Invalid(_)))
+  }
+  let below = (1.0e-8.reinterpret_as_int64() - 1L).reinterpret_as_double()
+  assert_true(directional(d, 1, d, CRS, [below], [1.0]) is Err(Invalid(_)))
+}

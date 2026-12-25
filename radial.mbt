@@ -1,5 +1,15 @@
 ///|
+priv struct Refinement {
+  source : Array[String]
+  row : Int32
+  factor : Double
+  sx : Array[Double]
+  sy : Array[Double]
+}
+
+///|
 pub struct RadialResult {
+  priv refinement : Refinement?
   unit : String
   factor : Double
   weights : Array[Double]
@@ -38,6 +48,64 @@ fn binary_scale(maximum : Double) -> Double {
 }
 
 ///|
+// A column may come from parsing decimals (3/10) or multiplying a whole
+// column by a unit (3*0.1). Never mix the two encodings within a column:
+// doing so could collapse 0.3 and its distinct successor to the same value.
+fn on_grid(value : Double, scale : Double, multiply : Bool) -> Bool {
+  let ticks = (value * scale).round()
+  if multiply {
+    ticks * (1.0 / scale) == value
+  } else {
+    ticks / scale == value
+  }
+}
+
+///|
+// Find a common decimal unit only if EVERY value, including the evaluated
+// row, round-trips exactly. This keeps 0.1, 0.2, 0.3 collinear without
+// merging adjacent doubles or relaxing any LP inequality. Powers through
+// 10^22 are exactly representable; use binary scaling alone off this grid.
+fn normalize_columns(
+  row : Array[Double],
+  peers : Array[Array[Double]],
+  maxima : Array[Double],
+) -> Unit {
+  for j, high in maxima {
+    let scale = for s = 1.0; s <= 1.0e22 && high * s <= 1.0e15; s = s * 10.0 {
+      if (
+          on_grid(row[j], s, false) &&
+          peers.all(fn(p) { on_grid(p[j], s, false) })
+        ) ||
+        (
+          on_grid(row[j], s, true) &&
+          peers.all(fn(p) { on_grid(p[j], s, true) })
+        ) {
+        break s
+      }
+    } nobreak {
+      1.0
+    }
+    if scale > 1.0 {
+      row[j] = (row[j] * scale).round()
+      for p in peers {
+        p[j] = (p[j] * scale).round()
+      }
+    }
+    let divisor = binary_scale(
+      if scale > 1.0 {
+        (high * scale).round()
+      } else {
+        high
+      },
+    )
+    row[j] = row[j] / divisor
+    for p in peers {
+      p[j] = p[j] / divisor
+    }
+  }
+}
+
+///|
 fn scale_panel(
   data : Dataset,
   unit : Int32,
@@ -50,38 +118,40 @@ fn scale_panel(
   if unit < 0 || unit >= data.size() {
     return Err(Invalid("evaluation row index outside dataset"))
   }
-  let xscale = data.xs[unit].copy()
-  let yscale = data.ys[unit].copy()
+  let common = data.same_conversion(reference)
+  let dx = if common { data.base_x } else { data.xs }
+  let dy = if common { data.base_y } else { data.ys }
+  let rx = if common { reference.base_x } else { reference.xs }
+  let ry = if common { reference.base_y } else { reference.ys }
+  let xscale = dx[unit].copy()
+  let yscale = dy[unit].copy()
   let xmin = xscale.copy()
   let ymin = yscale.copy()
   for i in 0..<reference.size() {
     for j in 0..<xscale.length() {
-      xscale[j] = xscale[j].max(reference.xs[i][j])
-      xmin[j] = xmin[j].min(reference.xs[i][j])
+      xscale[j] = xscale[j].max(rx[i][j])
+      xmin[j] = xmin[j].min(rx[i][j])
     }
     for j in 0..<yscale.length() {
-      yscale[j] = yscale[j].max(reference.ys[i][j])
-      ymin[j] = ymin[j].min(reference.ys[i][j])
+      yscale[j] = yscale[j].max(ry[i][j])
+      ymin[j] = ymin[j].min(ry[i][j])
     }
   }
-  let relative_x0 = data.xs[unit].mapi(fn(j, v) { v / xscale[j] })
-  let relative_y0 = data.ys[unit].mapi(fn(j, v) { v / yscale[j] })
+  let relative_x0 = dx[unit].mapi(fn(j, v) { v / xscale[j] })
+  let relative_y0 = dy[unit].mapi(fn(j, v) { v / yscale[j] })
   for (high, low) in [(xscale, xmin), (yscale, ymin)] {
     for j in 0..<high.length() {
-      if high[j] / low[j] > 1.0e6 {
+      if !spread_in_range(high[j] / low[j]) {
         return Err(Invalid("column dynamic range exceeds 1e6"))
       }
-      high[j] = binary_scale(high[j])
     }
   }
-  let x = []
-  let y = []
-  for i in 0..<reference.size() {
-    x.push(reference.xs[i].mapi(fn(j, v) { v / xscale[j] }))
-    y.push(reference.ys[i].mapi(fn(j, v) { v / yscale[j] }))
-  }
-  let x0 = data.xs[unit].mapi(fn(j, v) { v / xscale[j] })
-  let y0 = data.ys[unit].mapi(fn(j, v) { v / yscale[j] })
+  let x = copy_matrix(rx)
+  let y = copy_matrix(ry)
+  let x0 = dx[unit].copy()
+  let y0 = dy[unit].copy()
+  normalize_columns(x0, x, xscale)
+  normalize_columns(y0, y, yscale)
   Ok({ x, y, x0, y0, relative_x0, relative_y0, })
 }
 
@@ -94,6 +164,7 @@ fn projection(
   factor : Double,
   iterations : Int32,
   output~ : Bool = false,
+  refined~ : Bool = false,
 ) -> Result[RadialResult, DeaError] {
   if !finite(factor) || factor <= 0.0 {
     return Err(Numerical("invalid radial factor"))
@@ -138,6 +209,17 @@ fn projection(
     return Err(Numerical("peer projection failed residual validation"))
   }
   Ok({
+    refinement: if refined {
+      Some({
+        source: data.labels,
+        row: unit,
+        factor,
+        sx: sx.copy(),
+        sy: sy.copy(),
+      })
+    } else {
+      None
+    },
     unit: data.labels[unit],
     factor,
     weights: weights.copy(),
@@ -225,7 +307,7 @@ fn solve_radial(
     a.push(row)
     b.push(if output { p.x0[j] } else { 0.0 })
     if refine {
-      slack_weights.push(1.0 / p.x0[j])
+      slack_weights.push(slack_weight(p.x0[j]))
     }
   }
   for j in 0..<data.output_count() {
@@ -234,7 +316,7 @@ fn solve_radial(
     a.push(row)
     b.push(if output { 0.0 } else { -p.y0[j] })
     if refine {
-      slack_weights.push(1.0 / p.y0[j])
+      slack_weights.push(slack_weight(p.y0[j]))
     }
   }
   returns_constraints(a, b, n + 1, n, returns)
@@ -255,6 +337,7 @@ fn solve_radial(
     sol.values[n],
     sol.iterations,
     output~,
+    refined=refine,
   )
 }
 

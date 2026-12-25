@@ -24,3 +24,18 @@ test "CSV rejects malformed quoting headers values and records" {
     assert_true(read_csv(s) is Err(_))
   }
 }
+
+///|
+test "CSV enforces the same measurement boundaries before binary64 rounding" {
+  for token in ["1000000000.00000000001", "9.999999999999999999999e-10"] {
+    assert_true(
+      read_csv("unit,input:x,output:y\nA, \{token} ,1") is Err(Invalid(_)),
+    )
+    assert_true(
+      read_csv("unit,input:x,output:y\nA,1,\"\{token}\"") is Err(Invalid(_)),
+    )
+  }
+  let table = read_csv("unit,input:x,output:y\nA, 1000e-12 ,10.0e+8").unwrap()
+  assert_eq(table.dataset().inputs(), [[1.0e-9]])
+  assert_eq(table.dataset().outputs(), [[1.0e9]])
+}

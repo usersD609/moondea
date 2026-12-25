@@ -10,6 +10,19 @@ pub struct DirectionalResult {
 }
 
 ///|
+// A positive component alone must reach the exact binary64 threshold.
+// The scaled comparison also includes rounding of the relative measurement
+// and the product (e.g. 3e-8 * (1/3)). Do not relax LP feasibility checks.
+fn direction_in_range(component : Double, relative : Double) -> Bool {
+  component == 0.0 ||
+  (
+    component >= 1.0e-8 &&
+    component * relative >=
+    (1.0e-8.reinterpret_as_int64() - 3L).reinterpret_as_double()
+  )
+}
+
+///|
 /// Direction components are fractions of the evaluation row, each in [0,1].
 /// beta contracts x by beta*gx*x0 and expands y by beta*gy*y0.
 pub fn directional(
@@ -44,14 +57,14 @@ pub fn directional(
   }
   // Scaled direction coefficients must remain above simplex pivot resolution.
   for j in 0..<gx.length() {
-    if gx[j] > 0.0 && gx[j] * p.relative_x0[j] < 1.0e-8 {
+    if !direction_in_range(gx[j], p.relative_x0[j]) {
       return Err(
         Invalid("scaled input direction is below numerical resolution"),
       )
     }
   }
   for j in 0..<gy.length() {
-    if gy[j] > 0.0 && gy[j] * p.relative_y0[j] < 1.0e-8 {
+    if !direction_in_range(gy[j], p.relative_y0[j]) {
       return Err(
         Invalid("scaled output direction is below numerical resolution"),
       )

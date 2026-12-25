@@ -2,7 +2,18 @@
 
 MoonDEA 将可比较单位的投入、产出矩阵转为径向效率、参考同伴和改进目标，并支持跨期生产率与参考集敏感性分析。面向分支运营分析人员、嵌入效率分析的数据平台作者、跨期研究者。核心计算、格式校验和报告均由 MoonBit 实现，无 Python、网络服务或本机求解器运行时依赖。
 
-当前版本：`usersD609/moondea@0.1.5`，MIT 许可证。结果是相对于选定参考集的描述性效率，不能解释为因果关系或统计显著性。
+本版：`usersD609/moondea@0.1.6`，MIT 许可证。结果是相对于选定参考集的描述性效率，不能解释为因果关系或统计显著性。
+
+## 0.1.6 修复内容
+
+- 直接读入小数时，若整列能按同一十进制刻度无损往返，就用整数刻度求解。例如将同列的 `2、1、3` 换成 `0.2、0.1、0.3` 后，第一项仍是后两项的中点。不能无损往返时保留二进制数值，不按容差合并相邻观测。
+- 加性模型和径向精化使用有理数计算归一化权重，不先把倒数舍入成浮点数，避免极接近的候选同伴被选反。
+- JSON 单个数字最长 8192 个字符（含符号、小数点及指数），超限返回 `invalid`。CI 下载固定版本的工具链和 core，并在解压前校验 SHA-256。
+- 加性模型直接优化各投入、产出的归一化松弛量，避免大产出掩盖小投入改进。强有效性判断要求同一评估数据集、同一行的精化结果。
+- 保留共同换算前的计量值，避免换单位改变共线前沿及排名；修正列跨度和方向分量恰好达到阈值时的误拒。
+- CSV 与 JSON 按原始十进制检查测量范围；拒绝越界或下溢的方向分量，要求请求中的参考表及跨期表与评估表列名、顺序一致。
+
+从 0.1.5 升级时，请按下文安装 0.1.6，或在对应版本的源码目录运行测试与示例。
 
 ## 0.1.5 修复内容
 
@@ -29,14 +40,14 @@ MoonDEA 将可比较单位的投入、产出矩阵转为径向效率、参考同
 
 ## 环境与安装
 
-当前源码和 CI 配置固定官方 `moonc v1.0.0-rc2+ca74ebe6d`、`moon/moonrun 0.1.20261207` 及配套 core（已发布 0.1.3 的 CI 使用 RC1），满足 `moonc >=1.0.0-rc1`。使用官方 MoonBit 工具链并以 `moon version --all` 核对。支持 wasm-gc、wasm、js、native。JS 需要 Node.js；native 需要平台 C 工具链，Windows 需要 MSVC C++ 工具和 Windows SDK。
+当前源码和 CI 配置固定官方 `moonc v1.0.0-rc3+59b6157b9`、`moon/moonrun 0.1.20261218` 及配套 core（已发布 0.1.3 的 CI 使用 RC1），满足 `moonc >=1.0.0-rc1`。使用官方 MoonBit 工具链并以 `moon version --all` 核对。支持 wasm-gc、wasm、js、native。JS 需要 Node.js；native 需要平台 C 工具链，Windows 需要 MSVC C++ 工具和 Windows SDK。
 
 在新消费项目中添加精确版本：
 
 ```sh
 moon new dea-consumer
 cd dea-consumer
-moon add usersD609/moondea@0.1.5
+moon add usersD609/moondea@0.1.6
 ```
 
 消费主包的 `moon.pkg`：
@@ -80,13 +91,15 @@ moon run examples/research
 
 ## 数据与模型约定
 
-Dataset::new 深复制数据；getter 返回副本。允许 1..128 观测、各 1..16 投入/产出，所有数据有限且严格为正，范围 `[1e-9,1e9]`。名称唯一、非空、最多 128 UTF-16 code units。评估和参考集的列顺序、含义和计量单位须一致；库校验维度，业务负责语义可比。
+Dataset::new 深复制数据；getter 返回副本。允许 1..128 观测、各 1..16 投入/产出，所有数据有限且严格为正，范围 `[1e-9,1e9]`。名称唯一、不能全为空白、最多 128 UTF-16 code units。评估和参考集的列顺序、含义和计量单位须一致。无列名的 Dataset API 校验维度；JSON 请求的 `reference` 和 `after` 还须逐项匹配 `input_names`、`output_names` 的名称和顺序。行顺序可不同，跨期按单位名称对齐。相同列名不保证单位和业务语义相同。
 
-每次在目标行与参考集中按列检查最大值与最小值之比，超过 1e6 即拒绝。每列除以不超过列最大值的最大 2 的整数次幂，在允许的数值范围内仅改变二进制指数。方向为 [0,1] 的相对比例，至少一个非零；非零分量乘以评估值与列最大值之比低于 1e-8 时拒绝。
+创建数据集不等于每次求解都可行。目标行与参考集的每列最大值/最小值须不超过 `1e6`。例如 `[0.000013,13]` 在边界上，`[1,1000001]` 可存储但超出求解范围。先用 `diagnose` 预检单表，异参考集仍按每个目标行与参考集的组合检查。方向为 `[0,1]` 的相对比例，至少一项非零；每个非零分量须不小于 `1e-8`，且乘以评估值与该列最大值之比后仍须达到 `1e-8`。仅对计算得到的列跨度和方向乘积分别容许 2 和 3 个相邻浮点步长的边界舍入，不放宽投影约束。
+
+`Dataset::rescale` 会保留原始观测。评估和参考集的累计换算系数相同时，使用换算前的值求解，投影和松弛量按当前单位返回；系数不同则按当前数值比较。`select` 和换算系数一致的窗口池保留这项信息。CSV 和 schema 1 快照仅保存可见数据，不保存换算历史；需要严格复现换算过程时请另外保留原表和换算系数。
 
 投入模型最小化 theta：`Xλ <= theta*x0, Yλ >= y0`。产出模型最大化 phi：`Xλ <= x0, Yλ >= phi*y0`。λ 非负；VRS 加 sum λ=1，NIRS 加 sum λ<=1，NDRS 加 sum λ>=1。投入分数 theta，产出分数 1/phi；同参考集通常在 (0,1]，跨参考/超效率不适用此范围。
 
-RadialResult.factor 始终为原始 theta 或 phi。同伴投影 Xλ、Yλ 保持原单位；松弛相对于径向目标。radial_refined 最大化归一化松弛总和；strongly_efficient 应用于精化结果，拒绝非有限的 factor 或松弛值（公开结果数组可被调用方修改）。同伴分解和多重最优目标不唯一，不承诺与其他求解器逐权重一致。
+RadialResult.factor 始终为原始 theta 或 phi。同伴投影 Xλ、Yλ 保持原单位；松弛相对于径向目标。radial_refined 最大化归一化松弛总和；`strongly_efficient` 只接受同一 Dataset 实例、同一行的精化结果，拒绝普通径向结果、加性目标以及出现变动或非有限值的因子和松弛量；重建数据集后须重新精化。同伴分解和多重最优目标不唯一，不承诺与其他求解器逐权重一致。
 
 |任务|主要 API|
 |---|---|
@@ -98,11 +111,11 @@ RadialResult.factor 始终为原始 theta 或 phi。同伴投影 Xλ、Yλ 保�
 
 规模分解为 theta_CRS = scale_efficiency * theta_VRS。Malmquist 用 CRS 投入因子，theta_ab 表示 a 期观测对 b 期技术：`M=sqrt((theta10/theta00)*(theta11/theta01))`，大于 1 为该约定下进步；`EC=theta11/theta00`，`TC=sqrt((theta10/theta11)*(theta00/theta01))`，M=EC*TC。两期必须同名同规模，可换行顺序。
 
-sensitivity 的范围包括基线及成功剔除项，失败另列；不是置信区间。rolling_windows 使用包含当期的尾随窗口；不是动态技术模型。池化参考名使用 `p{period}:r{row}:原名`；若总长度超过128 UTF-16单元，仅保留唯一的 `p{period}:r{row}:` 标识，不截断Unicode，原数据及评估结果单位名保持不变。超效率及异参考模型可能不可行。
+sensitivity 的范围包括基线及成功剔除项，失败另列；不是置信区间。`rolling_windows` 接受 1..32 期，窗口宽度介于 1 和期数之间，每个合并参考集最多 128 行。它使用包含当期的尾随窗口；不是动态技术模型。池化参考名使用 `p{period}:r{row}:原名`；若总长度超过128 UTF-16单元，仅保留唯一的 `p{period}:r{row}:` 标识，不截断Unicode，原数据及评估结果单位名保持不变。超效率及异参考模型可能不可行。
 
 ## CSV 和 JSON 接口
 
-CSV 首列 unit，接连续 input:变量名，再接连续 output:变量名，变量名称全表唯一。支持 Unicode、引号转义、字段内换行、LF/CRLF；拒绝裸 CR 和结束引号后多余字符。数值使用 JSON 十进制语法，不接受 NaN、Infinity、空值或千分位。文本最多 262144 code units、含表头129条记录、33列、字段8192字符。
+CSV 首列 unit，接连续 input:变量名，再接连续 output:变量名，变量名称全表唯一。支持 Unicode、引号转义、字段内换行、LF/CRLF；拒绝裸 CR 和结束引号后多余字符。数值使用 JSON 十进制语法。CSV 与 JSON 的测量值在原始十进制上核验 `[1e-9,1e9]`，再使用 Double 计算，不接受 NaN、Infinity、空值或千分位。文本最多 262144 code units、含表头129条记录、33列、字段8192字符。
 
 ```csv
 unit,input:成本,output:服务
@@ -132,7 +145,7 @@ execute_request / respond 接收以下请求；data 为完整快照，不能是�
 |scale|无|unit|
 |productivity|无|unit、after 快照|
 
-默认 CRS、input、refine=true、reference=data。每种操作拒绝不能履行的字段。JSON 限长262144 code units、深度8，拒绝重复键、未知键和未来 schema。unit 从0起，budget 为0..50000整数，默认10000。径向精化两阶段共享预算；批量/跨期/敏感性按每次模型求解适用预算。
+默认 CRS、input、refine=true、reference=data。每种操作拒绝不能履行的字段。JSON 限长262144 code units、深度8、单个数字最长8192字符，拒绝重复键、未知键和未来 schema。unit 从0起，budget 为0..50000整数，默认10000。径向精化两阶段共享预算；批量/跨期/敏感性按每次模型求解适用预算。
 
 错误码为 invalid、infeasible、unbounded、iteration_limit、numerical。respond 将错误转 JSON。benchmark 的顶层成功仍可能含失败行，须检查 summary.failures 和每行 status；成功统计的 mean/minimum/maximum 为 JSON 数值（不是数组）；全部失败时为 null。失败不参与排名，成功按分数降序竞争排名，同分容差 `1e-7*(1+abs(anchor))`，同分保持评估顺序。
 
@@ -148,11 +161,11 @@ moon build --deny-warn
 python tools/audit_source.py
 ```
 
-对 wasm-gc、wasm、js、native 分别追加 `--target <target>`。CI 在四后端运行检查、测试、构建、三个场景、接口及格式验证。当前源码 **77 项测试**，其中32个固定种子独立合成面板、**512个 SciPy/HiGHS 最优值**，比较四种规模技术下的投入、产出、加性和方向模型，容差 `1e-6*(1+abs(expected))`，不比较非唯一权重。
+对 wasm-gc、wasm、js、native 分别追加 `--target <target>`。CI 在四后端运行检查、测试、构建、三个场景、接口及格式验证。当前测试集覆盖投影、边界、状态及排序，其中32个固定种子独立合成面板、**512个 SciPy/HiGHS 最优值**，比较四种规模技术下的投入、产出、加性和方向模型，容差 `1e-6*(1+abs(expected))`，不比较非唯一权重。
 
 独立重算（建议使用临时副本，生成器会覆盖夹具和生成测试）：Python 3.10+，安装 `python -m pip install scipy==1.14.1` 后先运行 `python tools/test_verify_oracles.py`，将 `tools/oracle-fixtures.json` 复制为 `expected.json`，运行 `python tools/generate_oracles.py`，用 `python tools/verify_oracles.py expected.json tools/oracle-fixtures.json` 核对，再执行 `moon fmt` 和 `moon test`。本地最初生成使用 SciPy1.9.1；CI以1.14.1重算并按1e-7相对/绝对容差比较保存值。Python/SciPy 不是运行时依赖。另有解析算例、尺度/置换不变量、最大维度、冗余约束、预算及格式错误回归。
 
-内部两阶段单纯形对**列缩放后 binary64 系数**使用 core BigInt 构造的有理数进行消元、符号和比值比较，保留全部原约束；采用 Bland 选择和迭代上限。输入计量、列缩放、公开结果和原单位投影仍为 Double，不是原始十进制测量的精确算术证书或条件数保证。径向精化沿用第一阶段最优表，只允许主目标检验数为零的列入基；多重最优时同伴权重不唯一。原约束尺度容差 `1e-7`，径向投影和方向产出按目标归一化的相对容差 `1e-6`；实质违约、非有限目标及预算耗尽仍显式失败。有理数运算增加 CPU/内存开销，尤其是大面板和近退化约束；尺寸和迭代限制不是延迟保证，不宜在无超时隔离的服务中直接处理不可信批量请求。没有性能或统计覆盖率百分比的承诺。
+每列若能以统一十进制单位转成整数并逐值无损往返，就先按该单位换算；否则保留原始 Double。随后按 2 的整数次幂缩放。内部两阶段单纯形对**列缩放后 binary64 系数**使用 core BigInt 构造的有理数进行消元、符号和比值比较，保留全部原约束；采用 Bland 选择和迭代上限。输入计量、列缩放、公开结果和原单位投影仍为 Double，不是原始十进制测量的精确算术证书或条件数保证。径向精化沿用第一阶段最优表，只允许主目标检验数为零的列入基；多重最优时同伴权重不唯一。原约束尺度容差 `1e-7`，径向投影和方向产出按目标归一化的相对容差 `1e-6`；实质违约、非有限目标及预算耗尽仍显式失败。有理数运算增加 CPU/内存开销，尤其是大面板和近退化约束；尺寸和迭代限制不是延迟保证，不宜在无超时隔离的服务中直接处理不可信批量请求。没有性能或统计覆盖率百分比的承诺。
 
 方法和结构见 [architecture.md](docs/architecture.md)，公共接口见 [pkg.generated.mbti](pkg.generated.mbti)，选题比较见 [duplicate-check.md](docs/competition/duplicate-check.md)，验收门禁见 [acceptance.md](docs/competition/acceptance.md)。
 

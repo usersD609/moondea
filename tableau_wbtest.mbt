@@ -8,7 +8,7 @@ test "secondary improvement respects the primary optimum and shared pivot budget
   let rows = [[1.0, 0.0], [0.0, 1.0], [0.0, -1.0]]
   let bounds = [1.0, 1.0, 0.0]
   let primary = [1.0, 0.0]
-  let slack_weights = [2.0, 1.0, 2.0]
+  let slack_weights = [2.0, 1.0, 2.0].map(precise)
   assert_true(
     solve_linear(rows, bounds, primary, 1, slack_weights~)
     is Err(IterationLimit),

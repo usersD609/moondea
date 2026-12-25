@@ -1,4 +1,4 @@
-// Generated using `moon info`, DON'T EDIT IT
+// Generated file, DON'T EDIT IT
 package "usersD609/moondea"
 
 import {
@@ -58,9 +58,7 @@ pub struct AdditiveResult {
   target : RadialResult
 }
 
-pub struct Dataset {
-  // private fields
-}
+type Dataset
 pub fn Dataset::input_count(Self) -> Int32
 pub fn Dataset::inputs(Self) -> Array[Array[Double]]
 pub fn Dataset::names(Self) -> Array[String]
@@ -110,9 +108,7 @@ pub struct PanelDiagnostics {
 }
 pub fn PanelDiagnostics::to_json(Self) -> @json.Json
 
-pub struct PanelTable {
-  // private fields
-}
+type PanelTable
 pub fn PanelTable::dataset(Self) -> Dataset
 pub fn PanelTable::input_names(Self) -> Array[String]
 pub fn PanelTable::new(Dataset, Array[String], Array[String]) -> Result[Self, DeaError]
@@ -143,6 +139,7 @@ pub struct RadialResult {
   output_slacks : Array[Double]
   residual : Double
   iterations : Int32
+  // private fields
 }
 pub fn RadialResult::to_json(Self) -> @json.Json
 

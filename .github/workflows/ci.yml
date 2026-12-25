@@ -16,16 +16,28 @@ jobs:
       - name: Install pinned official MoonBit
         shell: bash
         run: |
-          curl --fail --location --silent --show-error --retry 2 https://cli.moonbitlang.com/install/unix.sh -o /tmp/install-moonbit.sh
-          echo "46495f8cdc0050f79b6cb195d66478d101cb3601d68506568fbe377fcdf2a9fe  /tmp/install-moonbit.sh" | sha256sum -c -
-          bash /tmp/install-moonbit.sh '1.0.0-rc2+ca74ebe6d'
-          echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          version='1.0.0-rc3%2B59b6157b9'
+          base='https://cli.moonbitlang.com'
+          curl -fsSL --retry 2 "$base/binaries/$version/moonbit-linux-x86_64.tar.gz" -o sdk.tar.gz
+          curl -fsSL --retry 2 "$base/cores/core-$version.tar.gz" -o core.tar.gz
+          echo '578dae6dfa7abb5d2a3e7c5072457daeacfeb0ae025623a987a576d43cc10e74  sdk.tar.gz' | sha256sum -c -
+          echo '29b5deb23d0deee17dfac59f71a68e74df41d5c6fc3a94a8029a50404c88c5e8  core.tar.gz' | sha256sum -c -
+          root="$RUNNER_TEMP/moonbit"
+          mkdir -p "$root/lib"
+          tar xzf sdk.tar.gz -C "$root"
+          tar xzf core.tar.gz -C "$root/lib"
+          chmod +x "$root"/bin/* "$root/bin/internal/tcc"
+          "$root/bin/moon" -C "$root/lib/core" bundle --warn-list -a --all
+          "$root/bin/moon" -C "$root/lib/core" bundle --warn-list -a --target wasm-gc --quiet
+          echo "$root/bin" >> "$GITHUB_PATH"
       - name: Verify toolchain and public interface
         run: |
           moon version --all
-          moon version --all | grep -F 'moonc v1.0.0-rc2+ca74ebe6d'
-          moon version --all | grep -F 'moon 0.1.20261207'
-          moon version --all | grep -F 'moonrun 0.1.20261207'
+          moon version --all | grep -F 'moonc v1.0.0-rc3+59b6157b9'
+          moon version --all | grep -F 'moon 0.1.20261218'
+          moon version --all | grep -F 'moonrun 0.1.20261218'
           node --version
           gcc --version
           moon info
