@@ -36,7 +36,8 @@ fn rational(
 }
 
 ///|
-fn precise(x : Double) -> Precise {
+// Finite binary64 magnitude as an integer times a power of two.
+fn binary_parts(x : Double) -> (Int64, Int32) {
   let bits = x.reinterpret_as_int64()
   let exponent = ((bits >> 52) & 0x7ffL).to_int()
   let fraction = bits & 0x000fffffffffffffL
@@ -45,6 +46,12 @@ fn precise(x : Double) -> Precise {
   } else {
     fraction | 0x0010000000000000L
   }
+  (mantissa, if exponent == 0 { -1074 } else { exponent - 1075 })
+}
+
+///|
+fn precise(x : Double) -> Precise {
+  let (mantissa, shift) = binary_parts(x)
   let numerator = @bigint.BigInt::from_int64(
     if x < 0.0 {
       -mantissa
@@ -52,7 +59,6 @@ fn precise(x : Double) -> Precise {
       mantissa
     },
   )
-  let shift = if exponent == 0 { -1074 } else { exponent - 1075 }
   let one = @bigint.BigInt::from_int(1)
   if shift >= 0 {
     rational(numerator << shift, one)

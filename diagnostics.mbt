@@ -73,7 +73,53 @@ pub fn diagnose(data : Dataset) -> PanelDiagnostics {
 }
 
 ///|
-/// Explicit change of measurement units, preserving row/column ordering and dataset invariants.
+// A positive dyadic product in canonical form. Keeping the odd part exact
+// also lets independently converted panels compare their units without
+// equating different products that happen to round to the same Double.
+#derive(Eq)
+priv struct UnitScale {
+  odd : @bigint.BigInt
+  power : Int32
+}
+
+///|
+fn unit_scale(x : Double) -> UnitScale {
+  let (mantissa, shift) = binary_parts(x)
+  let zeros = mantissa.ctz()
+  { odd: @bigint.BigInt::from_int64(mantissa >> zeros), power: shift + zeros, }
+}
+
+///|
+fn UnitScale::times(self : UnitScale, x : Double) -> UnitScale {
+  let factor = unit_scale(x)
+  { odd: self.odd * factor.odd, power: self.power + factor.power, }
+}
+
+///|
+// For in-range measurements only normal binary64 exponents are possible.
+// Round once to nearest, ties to even. Since the product is odd, a set
+// guard bit is an exact tie only when it is the sole discarded bit.
+fn UnitScale::measurement(self : UnitScale) -> Double {
+  let drop = self.odd.bit_length() - 53
+  let significand = if drop <= 0 {
+    self.odd.to_int64() << -drop
+  } else {
+    let top = (self.odd >> (drop - 1)).to_int64()
+    let kept = top >> 1
+    if (top & 1L) != 0L && (drop > 1 || (kept & 1L) != 0L) {
+      kept + 1L
+    } else {
+      kept
+    }
+  }
+  let exponent = self.power + drop + 52
+  // Addition carries a rounded 2^53 significand into the next exponent.
+  (((exponent + 1022).to_int64() << 52) + significand).reinterpret_as_double()
+}
+
+///|
+/// Each visible value is the original measurement times the exact product
+/// of binary64 conversion factors, rounded once before range validation.
 pub fn Dataset::rescale(
   self : Dataset,
   input_factors : Array[Double],
@@ -88,14 +134,23 @@ pub fn Dataset::rescale(
       if !finite(v) || v <= 0.0 {
         return Err(Invalid("unit factors must be finite and positive"))
       }
+      // Two legal measurements differ by at most 10^18. Reject impossible
+      // factors far outside that ratio before encoding a normal Double.
+      if v < 1.0e-20 || v > 1.0e20 {
+        return Err(Invalid("data must lie in [1.0e-9,1.0e9]"))
+      }
     }
   }
   // Recompute visible measurements from the first panel, never from a
   // rounded intermediate. A common conversion cancels from each LP row.
-  let units_x = self.units_x.mapi(fn(j, v) { v * input_factors[j] })
-  let units_y = self.units_y.mapi(fn(j, v) { v * output_factors[j] })
-  let x = self.base_x.map(fn(row) { row.mapi(fn(j, v) { v * units_x[j] }) })
-  let y = self.base_y.map(fn(row) { row.mapi(fn(j, v) { v * units_y[j] }) })
+  let units_x = self.units_x.mapi(fn(j, v) { v.times(input_factors[j]) })
+  let units_y = self.units_y.mapi(fn(j, v) { v.times(output_factors[j]) })
+  let x = self.base_x.map(fn(row) {
+    row.mapi(fn(j, v) { units_x[j].times(v).measurement() })
+  })
+  let y = self.base_y.map(fn(row) {
+    row.mapi(fn(j, v) { units_y[j].times(v).measurement() })
+  })
   Dataset::new(self.labels, x, y).map(fn(converted) {
     { ..converted, base_x: self.base_x, base_y: self.base_y, units_x, units_y, }
   })

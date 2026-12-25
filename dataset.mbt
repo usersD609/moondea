@@ -15,8 +15,8 @@ struct Dataset {
   ys : Array[Array[Double]]
   base_x : Array[Array[Double]]
   base_y : Array[Array[Double]]
-  units_x : Array[Double]
-  units_y : Array[Double]
+  units_x : Array[UnitScale]
+  units_y : Array[UnitScale]
 }
 
 ///|
@@ -86,8 +86,8 @@ pub fn Dataset::new(
     ys,
     base_x: xs,
     base_y: ys,
-    units_x: Array::make(m, 1.0),
-    units_y: Array::make(s, 1.0),
+    units_x: Array::make(m, unit_scale(1.0)),
+    units_y: Array::make(s, unit_scale(1.0)),
   })
 }
 

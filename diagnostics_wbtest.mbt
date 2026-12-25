@@ -84,3 +84,74 @@ test "chained conversions preserve selection without cancelling unmatched units"
   near(input_crs(shown, 0, base).unwrap().factor, 0.5)
   near(input_crs(base, 0, shown).unwrap().factor, 2.0)
 }
+
+///|
+test "rescale rounds the full input and output products once at both limits" {
+  let d = Dataset::new(["A"], [[381469726.5625]], [[0.1]]).unwrap()
+  let step = d.rescale([2.62144e-9], [1.7]).unwrap()
+  let converted = step.rescale([1.0e9], [5.88235294117647e-9]).unwrap()
+  assert_eq(converted.inputs(), [[1.0e9]])
+  assert_eq(converted.outputs(), [[1.0e-9]])
+  assert_eq(step.rescale([999999999.0], [1.0]).unwrap().inputs(), [
+    [999999999.0],
+  ])
+  let reverse = Dataset::new(["B"], [[1.3]], [[0.9]])
+    .unwrap()
+    .rescale([1.0e-5], [1.1])
+    .unwrap()
+    .rescale([7.692307692307691e-5], [1010101010.10101])
+    .unwrap()
+  assert_eq(reverse.inputs(), [[1.0e-9]])
+  assert_eq(reverse.outputs(), [[1.0e9]])
+}
+
+///|
+test "chained rescale rejects even one step outside and leaves the source intact" {
+  let d = Dataset::new(["A"], [[0.1]], [[0.3]]).unwrap()
+  let step = d.rescale([0.1], [0.9]).unwrap()
+  assert_true(step.rescale([1.0e11], [1.0]) is Err(Invalid(_)))
+  assert_true(step.rescale([1.0], [3.7037037037037036e-9]) is Err(Invalid(_)))
+  for invalid in [1.0e300, 1.0e-300, 1L.reinterpret_as_double()] {
+    assert_true(step.rescale([invalid], [1.0]) is Err(Invalid(_)))
+  }
+  assert_eq(step.inputs(), [[0.1 * 0.1]])
+  assert_eq(step.outputs(), [[0.3 * 0.9]])
+  assert_eq(step.rescale([2.0], [1.0]).unwrap().inputs(), [
+    [0.020000000000000004],
+  ])
+}
+
+///|
+test "equivalent exact conversions survive selection and pooled references" {
+  let d = Dataset::new(["A"], [[381469726.5625]], [[1.0]]).unwrap()
+  let a = d.rescale([2.62144e-9], [1.0]).unwrap().select([0]).unwrap()
+  let b = d.rescale([1.31072e-9], [2.0]).unwrap().rescale([2.0], [0.5]).unwrap()
+  let pool = pool_periods([a, b], 0, 2).unwrap()
+  let peers = pool.rescale([1.0e9], [1.0]).unwrap()
+  assert_eq(peers.inputs(), [[1.0e9], [1.0e9]])
+  assert_eq(input_crs(peers, 0, peers).unwrap().factor, 1.0)
+  assert_true(a.same_conversion(b) && pool.same_conversion(b))
+  let approx = d.rescale([0.1], [1.0]).unwrap().rescale([0.1], [1.0]).unwrap()
+  let rounded = d.rescale([0.1 * 0.1], [1.0]).unwrap()
+  assert_true(!approx.same_conversion(rounded))
+}
+
+///|
+test "unit conversions round halfway to even, carry and retain long products" {
+  let d = Dataset::new(["A"], [[1.0000000000000002, 1.0000000000000007]], [
+    [1.0000000000000002],
+  ]).unwrap()
+  let rounded = d.rescale([1.5, 1.5], [0.9999999999999998]).unwrap()
+  assert_eq(rounded.inputs(), [[1.5000000000000004, 1.5000000000000009]])
+  assert_eq(rounded.outputs(), [[1.0]])
+  let mut chain = Dataset::new(["A"], [[1.0]], [[1.0]]).unwrap()
+  for _ in 0..<64 {
+    chain = chain
+      .rescale([0.1], [10.0])
+      .unwrap()
+      .rescale([10.0], [0.1])
+      .unwrap()
+  }
+  assert_eq(chain.inputs(), [[1.0000000000000036]])
+  assert_eq(chain.outputs(), chain.inputs())
+}
