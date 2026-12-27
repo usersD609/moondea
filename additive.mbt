@@ -14,7 +14,7 @@ pub fn additive(
   returns : Returns,
   budget~ : Int32 = 10000,
 ) -> Result[AdditiveResult, DeaError] {
-  let p = match scale_panel(data, unit, reference) {
+  let p = match scale_panel(data, unit, reference, budget) {
     Ok(v) => v
     Err(e) => return Err(e)
   }
@@ -38,7 +38,17 @@ pub fn additive(
     slack_weights.push(slack_weight(y))
   }
   let sol = match
-    solve_model(a, b, Array::make(n, 0.0), budget, slack_weights~) {
+    solve_model(
+      a,
+      b,
+      Array::make(n, 0.0),
+      budget - p.presolve,
+      slack_weights~,
+      mixtures=p.mixtures,
+      alternatives=p.alternatives,
+      limits=p.reading_limits(),
+      blocked=p.blocked,
+    ) {
     Ok(v) => v
     Err(e) => return Err(e)
   }
@@ -49,7 +59,7 @@ pub fn additive(
       reference,
       p.peer_weights(sol.values, reference.size()),
       1.0,
-      sol.iterations,
+      sol.iterations + p.presolve,
     ) {
     Ok(v) => v
     Err(e) => return Err(e)

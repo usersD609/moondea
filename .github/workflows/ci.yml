@@ -13,6 +13,8 @@ jobs:
         target: [wasm-gc, wasm, js, native]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
       - name: Install pinned official MoonBit
         shell: bash
         run: |
@@ -65,6 +67,7 @@ jobs:
       - name: Recompute all 512 HiGHS expectations
         run: |
           python -m pip install --disable-pip-version-check scipy==1.14.1
+          python tools/test_audit_source.py
           python tools/test_verify_oracles.py
           cp tools/oracle-fixtures.json /tmp/expected.json
           python tools/generate_oracles.py

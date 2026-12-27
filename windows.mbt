@@ -50,19 +50,23 @@ pub fn pool_periods(
   Dataset::new(names, x, y).map(fn(pool) {
     let originals_x = common_basis(base_x, pool.xs, cx)
     let originals_y = common_basis(base_y, pool.ys, cy)
-    let (steps_x, steps_y) = if end == start + 1 {
-      (base.steps_x, base.steps_y)
-    } else {
-      measurement_steps(originals_x, originals_y)
-    }
+    let single = end == start + 1
     // A column with different period conversions starts a new history at
     // its visible values. Other columns retain their exact products.
     {
       ..pool,
       base_x: originals_x,
       base_y: originals_y,
-      steps_x,
-      steps_y,
+      base_grid: if single {
+        base.base_grid
+      } else {
+        measurement_grid(originals_x, originals_y)
+      },
+      visible_grid: if single {
+        base.visible_grid
+      } else {
+        pool.visible_grid
+      },
       units_x: base.units_x.mapi(fn(j, u) {
         if cx[j] {
           u

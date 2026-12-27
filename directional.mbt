@@ -23,22 +23,14 @@ fn direction_in_range(component : Double, relative : Double) -> Bool {
 }
 
 ///|
-/// Direction components are fractions of the evaluation row, each in [0,1].
-/// beta contracts x by beta*gx*x0 and expands y by beta*gy*y0.
-pub fn directional(
-  data : Dataset,
-  unit : Int32,
-  reference : Dataset,
-  returns : Returns,
+// Reject invalid requests before any joint-face pivot can spend the budget.
+fn validate_direction(
   gx : Array[Double],
   gy : Array[Double],
-  budget~ : Int32 = 10000,
-) -> Result[DirectionalResult, DeaError] {
-  let p = match scale_panel(data, unit, reference) {
-    Ok(v) => v
-    Err(e) => return Err(e)
-  }
-  if gx.length() != data.input_count() || gy.length() != data.output_count() {
+  relative_x0 : Array[Double],
+  relative_y0 : Array[Double],
+) -> Result[Unit, DeaError] {
+  if gx.length() != relative_x0.length() || gy.length() != relative_y0.length() {
     return Err(Invalid("direction dimension mismatch"))
   }
   let mut nonzero = false
@@ -57,18 +49,37 @@ pub fn directional(
   }
   // Scaled direction coefficients must remain above simplex pivot resolution.
   for j in 0..<gx.length() {
-    if !direction_in_range(gx[j], p.relative_x0[j]) {
+    if !direction_in_range(gx[j], relative_x0[j]) {
       return Err(
         Invalid("scaled input direction is below numerical resolution"),
       )
     }
   }
   for j in 0..<gy.length() {
-    if !direction_in_range(gy[j], p.relative_y0[j]) {
+    if !direction_in_range(gy[j], relative_y0[j]) {
       return Err(
         Invalid("scaled output direction is below numerical resolution"),
       )
     }
+  }
+  Ok(())
+}
+
+///|
+/// Direction components are fractions of the evaluation row, each in [0,1].
+/// beta contracts x by beta*gx*x0 and expands y by beta*gy*y0.
+pub fn directional(
+  data : Dataset,
+  unit : Int32,
+  reference : Dataset,
+  returns : Returns,
+  gx : Array[Double],
+  gy : Array[Double],
+  budget~ : Int32 = 10000,
+) -> Result[DirectionalResult, DeaError] {
+  let p = match scale_panel(data, unit, reference, budget, direction=(gx, gy)) {
+    Ok(v) => v
+    Err(e) => return Err(e)
   }
   let n = p.indices.length()
   let a = []
@@ -88,7 +99,17 @@ pub fn directional(
   returns_constraints(a, b, n + 1, n, returns)
   let c = Array::make(n + 1, 0.0)
   c[n] = 1.0
-  let sol = match solve_model(a, b, c, budget) {
+  let sol = match
+    solve_model(
+      a,
+      b,
+      c,
+      budget - p.presolve,
+      mixtures=p.mixtures,
+      alternatives=p.alternatives,
+      limits=p.reading_limits(),
+      blocked=p.blocked,
+    ) {
     Ok(v) => v
     Err(e) => return Err(e)
   }
@@ -127,6 +148,6 @@ pub fn directional(
     projected_inputs: px,
     projected_outputs: py,
     residual,
-    iterations: sol.iterations,
+    iterations: sol.iterations + p.presolve,
   })
 }
