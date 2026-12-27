@@ -5276,3 +5276,177 @@ test "relaxing a measured input retains the common product on the other axis" {
     }
   }
 }
+
+///|
+test "a half copy must protect a strict third despite a finer product grid" {
+  // The other input requires B >= 1/3. The original allowance is
+  // below three tenths ticks; its half looks like exactly 15 hundredths.
+  check_strict_copy(0.1, 0.7000000000000001, 0.3, 0.5, true, q=3.0)
+}
+
+///|
+test "a half copy must not hide an observed product on a split quarter cut" {
+  // Three ticks lie exactly one fourth of the way from one to nine.
+  // A rounded inverse on the half copy is not a new measurement.
+  for axes in [[1.0], [1.0, 0.5], [0.5, 1.0]] {
+    fn row(x : Double, y : Double) -> Array[Double] {
+      let values = axes.map(fn(k) { k * x })
+      values.push(y)
+      values
+    }
+    let a = row(0.1, 5.0)
+    let b = row(0.9, 1.0)
+    let t = row(3.0 * 0.1, 4.0)
+    let d = Dataset::new(["A", "B", "T"], [[1.0], [1.0], [2.0]], [a, b, t]).unwrap()
+    let split = Dataset::new(["A", "B"], [[1.0], [1.0]], [a, b]).unwrap()
+    let one = Dataset::new(["T"], [[2.0]], [t]).unwrap()
+    for
+      (data, i, r) in [
+        (one, 0, split),
+        (d, 2, split),
+        (d, 2, d.select([0, 1]).unwrap()),
+        (d, 2, d),
+      ] {
+      for refine in [true, false] {
+        let z = evaluate(data, r, VRS, refine~)[i].unwrap()
+        assert_eq(z.factor, 0.5)
+        assert_eq(z.weights[0], 0.75)
+        assert_eq(z.weights[1], 0.25)
+      }
+      assert_eq(additive(data, i, r, VRS).unwrap().normalized_gain, 0.5)
+      assert_eq(
+        directional(data, i, r, VRS, [1.0], Array::make(axes.length() + 1, 0.0)).unwrap().distance,
+        0.5,
+      )
+    }
+  }
+}
+
+///|
+test "weak copies cannot overturn a complete product by comparing with each other" {
+  // A and B use one and twelve ticks. The last input fixes B >= 3/11;
+  // four ticks are exactly attainable at that share.
+  for
+    axes in [[1.0], [1.0, 0.5], [1.0, 0.25], [1.0, 0.5, 0.25], [0.25, 0.5, 1.0]] {
+    fn fixed(n : Double, y : Double) -> Array[Double] {
+      let row = axes.map(fn(k) { k * (n * 0.1) })
+      row.push(y)
+      row
+    }
+    let a = fixed(1.0, 12.0)
+    let b = fixed(12.0, 1.0)
+    let t = fixed(4.0, 9.0)
+    let r = Dataset::new(["A", "B"], [a, b], [[2.0], [2.0]]).unwrap()
+    let one = Dataset::new(["T"], [t], [[1.0]]).unwrap()
+    let d = Dataset::new(["A", "B", "T"], [a, b, t], [[2.0], [2.0], [1.0]]).unwrap()
+    for (data, i, reference) in [(one, 0, r), (d, 2, r), (d, 2, d)] {
+      for refine in [true, false] {
+        let z = evaluate(data, reference, VRS, output=true, refine~)[i].unwrap()
+        assert_eq(z.factor, 2.0)
+        assert_eq(z.weights[0], 8.0 / 11.0)
+        assert_eq(z.weights[1], 3.0 / 11.0)
+      }
+      assert_eq(additive(data, i, reference, VRS).unwrap().normalized_gain, 1.0)
+    }
+  }
+}
+
+///|
+test "weak copies cannot erase the strict side of an observed output grid" {
+  // B <= 29/115 yields at most thirty ticks. The demand exceeds that
+  // limit both on the observed grid and in the original literal values.
+  let demand = 3.0000000000000004
+  for read in [decimal_measurement, precise] {
+    assert_true(
+      read(0.1)
+      .mul(precise(86.0))
+      .add(read(116.0 * 0.1).mul(precise(29.0)))
+      .compare(read(demand).mul(precise(115.0))) <
+      0,
+    )
+  }
+  for
+    axes in [[1.0], [1.0, 0.5], [1.0, 0.25], [1.0, 0.5, 0.25], [0.25, 0.5, 1.0]] {
+    fn fixed(x : Double, y : Double) -> Array[Double] {
+      let row = axes.map(fn(k) { k * x })
+      row.push(y)
+      row
+    }
+    let a = fixed(0.1, 116.0)
+    let b = fixed(116.0 * 0.1, 1.0)
+    let t = fixed(demand, 87.0)
+    let r = Dataset::new(["A", "B"], [[1.0], [1.0]], [a, b]).unwrap()
+    let d = Dataset::new(["A", "B", "T"], [[1.0], [1.0], [2.0]], [a, b, t]).unwrap()
+    for refine in [true, false] {
+      assert_true(evaluate(d, r, VRS, refine~)[2] is Err(Infeasible))
+      let all = evaluate(d, d, VRS, refine~)
+      assert_eq(all[2].unwrap().factor, 1.0)
+      assert_eq(summarize(all).unwrap().rows[2].rank, 1)
+    }
+    assert_eq(additive(d, 2, d, VRS).unwrap().normalized_gain, 0.0)
+  }
+}
+
+///|
+test "unmarked interval survives a looser input cap on a product tick" {
+  // C and B bracket the cap in tenths. A is not a product tick but
+  // half A and half B meet both caps and attain the maximum output.
+  let a = [1.4, 3.0]
+  let b = [24.0 * 0.1, 1.0]
+  let c = [1.3, 4.0]
+  let t = [1.9, 2.0]
+  let w = [19.0 * 0.1, 2.0]
+  assert_true(w[0] > t[0])
+  let r = Dataset::new(["A", "B", "C"], [a, b, c], [[9.0], [9.0], [9.0]]).unwrap()
+  let v = Dataset::new(["T", "W"], [t, w], [[1.0], [1.0]]).unwrap()
+  let d = Dataset::new(["A", "B", "C", "T", "W"], [a, b, c, t, w], [
+    [9.0],
+    [9.0],
+    [9.0],
+    [1.0],
+    [1.0],
+  ]).unwrap()
+  for (data, reference, start) in [(v, r, 0), (d, r, 3), (d, d, 3)] {
+    for refine in [false, true] {
+      let results = evaluate(data, reference, VRS, output=true, refine~)
+      for i in [start, start + 1] {
+        assert_eq(results[i].unwrap().factor, 9.0)
+      }
+    }
+    for i in [start, start + 1] {
+      assert_eq(
+        directional(data, i, reference, VRS, [0.0, 0.0], [1.0]).unwrap().distance,
+        8.0,
+      )
+      near(additive(data, i, reference, VRS).unwrap().normalized_gain, 8.0)
+    }
+  }
+  let rows = summarize(evaluate(d, d, VRS, output=true), output=true).unwrap().rows
+  assert_eq(rows[3].rank, 4)
+  assert_eq(rows[4].rank, 4)
+}
+
+///|
+test "unmarked interval survives a looser output floor on a product tick" {
+  let a = [0.000019, 3.0]
+  let b = [71.0 * 0.000001, 1.0]
+  let c = [0.000012, 3.1]
+  let t = [0.000045, 2.0]
+  let w = [45.0 * 0.000001, 2.0]
+  assert_true(w[0] < t[0])
+  let r = Dataset::new(["A", "B", "C"], [[1.0], [1.0], [1.0]], [a, b, c]).unwrap()
+  let v = Dataset::new(["T", "W"], [[2.0], [2.0]], [t, w]).unwrap()
+  let d = Dataset::new(
+    ["A", "B", "C", "T", "W"],
+    [[1.0], [1.0], [1.0], [2.0], [2.0]],
+    [a, b, c, t, w],
+  ).unwrap()
+  for (data, reference, start) in [(v, r, 0), (d, d, 3)] {
+    for refine in [false, true] {
+      let results = evaluate(data, reference, VRS, refine~)
+      for i in [start, start + 1] {
+        assert_eq(results[i].unwrap().factor, 0.5)
+      }
+    }
+  }
+}

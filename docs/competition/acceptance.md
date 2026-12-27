@@ -11,7 +11,7 @@
 |CI 检查/构建/测试|四目标矩阵与独立 oracle 重算|
 |可运行样例|examples/operations、integration、research，含结果断言|
 |核心测试|以 `moon test` 输出为准，含 512 个独立 HiGHS 目标值、错误、不变量与上限回归|
-|MoonCakes|精确版本 usersD609/moondea@0.1.10；以公开元数据、包内容及无凭据新消费项目为准|
+|MoonCakes|精确版本 usersD609/moondea@0.1.11；以公开元数据、包内容及无凭据新消费项目为准|
 |OSI 开源和来源|MIT LICENSE、NOTICE.md、AI-USE.md|
 
 `python tools/audit_source.py` 排除测试、示例、生成接口、Python、文档及配置，分别统计生产源码物理行和含实质字符的非注释行。不含 Git 历史的源码包、浅克隆或缺少 Git 的环境输出 `commits: null`，仍检查两项源码门槛。有效工程提交在本地报告逐 SHA 保守审计，纯文档和后续微修补不冒充算法工作量。

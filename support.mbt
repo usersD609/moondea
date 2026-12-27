@@ -647,7 +647,21 @@ fn preserves_section(a : AxisEvidence, b : AxisEvidence, input : Bool) -> Bool {
           (target / lo).round() != target / lo
         )
       ) {
-      return true
+      // A rounded inverse does not refute a complete product measured
+      // in the other column, even on separately supplied tables.
+      if other_rule is Measured(step, _) &&
+        step == lo * k &&
+        (hi / lo).round() * step == hi * k &&
+        (other / step).round() * step == other {
+        return false
+      }
+      // A strict decimal cut is evidence only if the proposed rule
+      // still enforces it. A finer tick on a shifted copy can put the
+      // bound exactly on the share that its literal readings exclude.
+      let low = rule.peer(lo, refs, input)
+      let limit = low.add(rule.peer(hi, refs, input).sub(low).mul(w))
+      let gap = limit.compare(rule.bound(target))
+      return if input { gap > 0 } else { gap < 0 }
     }
   }
   if k >= 1.0 {
@@ -865,7 +879,15 @@ fn distinct_axes(
   let binding_evidence = Array::make(values.length(), 0)
   for i in order {
     let current = evidence[i]
+    // A preference between two weak copies cannot defeat a stronger
+    // witness. A protected cut must hold against a strongest direct
+    // neighbor, not merely against another spelling of lower rank.
+    let mut strongest = current.score
+    for j in neighbors[i] {
+      strongest = strongest.max(evidence[j].score)
+    }
     binding_evidence[i] = if neighbors[i].any(fn(j) {
+        evidence[j].score == strongest &&
         preserves_section(current, evidence[j], input)
       }) {
       7
@@ -2133,6 +2155,24 @@ fn side_rules(
             (1.0 / step).round(),
             step,
           )) {
+          // A looser product spelling cannot invalidate an interval
+          // witnessed independently at the stricter decimal bound.
+          // Retain the actual slack, not a snapped product coordinate.
+          if rules[j] is Measured(_, _) {
+            let scale = (1.0 / step).round()
+            let ticks = (values[j] / step).round()
+            let decimal = ticks / scale
+            if (if input { decimal < values[j] } else { decimal > values[j] }) &&
+              bracketing_ticks(refs[j].frontier, values[j], scale, step) {
+              let trial = values.copy()
+              trial[j] = decimal
+              if split_step(j, trial, refs, active, input) is Interval(unit, _) &&
+                unit == step {
+                rules[j] = Interval(step, ticks)
+                continue
+              }
+            }
+          }
           rules[j] = Literal
         }
       }
