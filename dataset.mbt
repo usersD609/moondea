@@ -45,6 +45,21 @@ fn valid_name(name : String) -> Bool {
 }
 
 ///|
+fn validate_readings(
+  inputs : Array[Double],
+  outputs : Array[Double],
+) -> Result[Unit, DeaError] {
+  for row in [inputs, outputs] {
+    for x in row {
+      if !finite(x) || x < 1.0e-9 || x > 1.0e9 {
+        return Err(Invalid("data must lie in [1.0e-9,1.0e9]"))
+      }
+    }
+  }
+  Ok(())
+}
+
+///|
 /// Snapshot a strictly positive, finite dense panel. Limits protect tableau allocation.
 pub fn Dataset::new(
   names : Array[String],
@@ -72,12 +87,9 @@ pub fn Dataset::new(
     if inputs[i].length() != m || outputs[i].length() != s {
       return Err(Invalid("ragged matrix"))
     }
-    for row in [inputs[i], outputs[i]] {
-      for x in row {
-        if !finite(x) || x < 1.0e-9 || x > 1.0e9 {
-          return Err(Invalid("data must lie in [1.0e-9,1.0e9]"))
-        }
-      }
+    match validate_readings(inputs[i], outputs[i]) {
+      Err(e) => return Err(e)
+      Ok(_) => ()
     }
   }
   let xs = copy_matrix(inputs)
@@ -135,27 +147,29 @@ pub fn Dataset::select(
   if indices.length() == 0 || indices.length() > self.size() {
     return Err(Invalid("empty or oversized selection"))
   }
-  let names = []
-  let xs = []
-  let ys = []
+  // A validated panel already has unique names and valid rows. Check all
+  // bounds first, as before, then reject repeated indices in linear time.
   for i in indices {
     if i < 0 || i >= self.size() {
       return Err(Invalid("row index outside dataset"))
     }
-    names.push(self.labels[i])
-    xs.push(self.xs[i])
-    ys.push(self.ys[i])
   }
-  Dataset::new(names, xs, ys).map(fn(selected) {
-    {
-      ..selected,
-      base_x: indices.map(fn(i) { self.base_x[i] }),
-      base_y: indices.map(fn(i) { self.base_y[i] }),
-      base_grid: self.base_grid,
-      visible_grid: self.visible_grid,
-      units_x: self.units_x,
-      units_y: self.units_y,
+  let seen = Array::make(self.size(), false)
+  for i in indices {
+    if seen[i] {
+      return Err(Invalid("duplicate unit name"))
     }
+    seen[i] = true
+  }
+  // The measurement grids describe the original cohort, not the subset.
+  // Keep them even when every selected row is in a different position.
+  Ok({
+    ..self,
+    labels: indices.map(fn(i) { self.labels[i] }),
+    xs: indices.map(fn(i) { self.xs[i].copy() }),
+    ys: indices.map(fn(i) { self.ys[i].copy() }),
+    base_x: indices.map(fn(i) { self.base_x[i] }),
+    base_y: indices.map(fn(i) { self.base_y[i] }),
   })
 }
 

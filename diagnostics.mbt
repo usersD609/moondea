@@ -151,30 +151,35 @@ pub fn Dataset::rescale(
   let y = self.base_y.map(fn(row) {
     row.mapi(fn(j, v) { units_y[j].times(v).measurement() })
   })
-  Dataset::new(self.labels, x, y).map(fn(converted) {
-    // Preserve row alignment with base_grid after a selection or permutation:
-    // a comparison can use original and converted columns in the same face.
-    fn converted_readings(
-      columns : Array[MeasurementColumn],
-      units : Array[UnitScale],
-    ) -> Array[Array[Double]] {
-      Array::makei(columns[0].readings.length(), fn(i) {
-        columns.mapi(fn(j, c) { units[j].times(c.readings[i]).measurement() })
-      })
+  // Only the visible readings changed. Validate them before building the
+  // one grid we need, in the original cohort's order (not the selection's).
+  for i in 0..<self.size() {
+    match validate_readings(x[i], y[i]) {
+      Err(e) => return Err(e)
+      Ok(_) => ()
     }
-    let visible_grid = measurement_grid(
-      converted_readings(self.base_grid.x, units_x),
-      converted_readings(self.base_grid.y, units_y),
-    )
-    {
-      ..converted,
-      base_x: self.base_x,
-      base_y: self.base_y,
-      base_grid: self.base_grid,
-      visible_grid,
-      units_x,
-      units_y,
-    }
+  }
+  fn converted_readings(
+    columns : Array[MeasurementColumn],
+    units : Array[UnitScale],
+  ) -> Array[Array[Double]] {
+    Array::makei(columns[0].readings.length(), fn(i) {
+      columns.mapi(fn(j, c) { units[j].times(c.readings[i]).measurement() })
+    })
+  }
+  let visible_grid = measurement_grid(
+    converted_readings(self.base_grid.x, units_x),
+    converted_readings(self.base_grid.y, units_y),
+  )
+  Ok({
+    ..self,
+    // A refinement belongs to one panel instance, even for a unit scale.
+    labels: self.labels.copy(),
+    xs: x,
+    ys: y,
+    visible_grid,
+    units_x,
+    units_y,
   })
 }
 
